@@ -85,3 +85,4 @@ credentials.json
 
 # Backup files
 *.backup
+.mcp.json
