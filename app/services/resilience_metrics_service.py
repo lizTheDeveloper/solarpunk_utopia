@@ -39,7 +39,9 @@ class ResilienceMetricsService:
     def __init__(self, db_path: str, vouch_db_path: Optional[str] = None, vf_db_path: Optional[str] = None):
         self.db_path = db_path
         self.vouch_db_path = vouch_db_path or db_path
-        self.vf_db_path = vf_db_path or "data/vf_node.db"
+        # Canonical ValueFlows location (VFDatabase default), relative to the
+        # working directory the same way data/cells.db is.
+        self.vf_db_path = vf_db_path or "valueflows_node/app/database/valueflows.db"
         self.repository = ResilienceMetricsRepository(db_path)
 
     # ============================================================
@@ -181,25 +183,28 @@ class ResilienceMetricsService:
         # Query actual completed exchanges from ValueFlows database
         since = (datetime.now(UTC) - timedelta(days=period_days)).isoformat()
 
-        try:
-            # Connect to ValueFlows database
-            vf_conn = sqlite3.connect(self.vf_db_path)
-            vf_cursor = vf_conn.cursor()
+        total_exchanges = 0
+        if os.path.exists(self.vf_db_path):
+            try:
+                # Connect to ValueFlows database
+                vf_conn = sqlite3.connect(self.vf_db_path)
+                try:
+                    vf_cursor = vf_conn.cursor()
 
-            # Count completed exchanges in the period
-            vf_cursor.execute("""
-                SELECT COUNT(*) FROM exchanges
-                WHERE status = 'completed'
-                AND updated_at >= ?
-            """, (since,))
-            result = vf_cursor.fetchone()
-            total_exchanges = result[0] if result else 0
+                    # Count completed exchanges in the period
+                    vf_cursor.execute("""
+                        SELECT COUNT(*) FROM exchanges
+                        WHERE status = 'completed'
+                        AND updated_at >= ?
+                    """, (since,))
+                    result = vf_cursor.fetchone()
+                    total_exchanges = result[0] if result else 0
+                finally:
+                    vf_conn.close()
 
-            vf_conn.close()
-
-        except sqlite3.OperationalError:
-            # Table might not exist yet - fall back to zero
-            total_exchanges = 0
+            except sqlite3.OperationalError:
+                # Table might not exist yet - fall back to zero
+                total_exchanges = 0
 
         active_members = await self._get_active_member_count(conn)
 
@@ -395,7 +400,7 @@ class ResilienceMetricsService:
 
         # Check steward concentration
         cursor.execute("""
-            SELECT COUNT(DISTINCT cell_id) as total_cells
+            SELECT COUNT(DISTINCT id) as total_cells
             FROM cells
         """)
 
