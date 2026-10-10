@@ -44,6 +44,32 @@ from app.agents import (
 router = APIRouter(prefix="/agents", tags=["agents"])
 
 
+# Canonical mapping of agent name -> agent class.
+AGENT_CLASSES = {
+    "commons-router": CommonsRouterAgent,
+    "mutual-aid-matchmaker": MutualAidMatchmaker,
+    "perishables-dispatcher": PerishablesDispatcher,
+    "work-party-scheduler": WorkPartyScheduler,
+    "permaculture-planner": PermaculturePlanner,
+    "education-pathfinder": EducationPathfinder,
+    "inventory-agent": InventoryAgent,
+    "conquest-of-bread": ConquestOfBreadAgent,
+    "conscientization": ConscientizationAgent,
+    "counter-power": CounterPowerAgent,
+}
+
+
+async def _agent_enabled(agent_name: str) -> bool:
+    """Effective enabled flag: persisted settings over the class default."""
+    from app.database.agent_settings_repository import AgentSettingsRepository
+
+    default_enabled = AGENT_CLASSES[agent_name]().config.get("enabled", True)
+    saved = await AgentSettingsRepository().get_settings(agent_name)
+    if saved is not None:
+        return bool(saved.get("enabled", default_enabled))
+    return bool(default_enabled)
+
+
 # Request/Response models
 
 class ApprovalRequest(BaseModel):
@@ -369,30 +395,23 @@ async def get_all_agent_stats(_caller: User = Depends(require_auth)) -> Dict[str
 
     Returns run statistics including proposal counts.
     """
+    from app.database.agent_settings_repository import AgentSettingsRepository
     from app.database.agent_stats_repository import AgentStatsRepository
 
     stats_repo = AgentStatsRepository()
-
-    agents = [
-        "commons-router",
-        "mutual-aid-matchmaker",
-        "perishables-dispatcher",
-        "work-party-scheduler",
-        "permaculture-planner",
-        "education-pathfinder",
-        "inventory-agent",
-        "conquest-of-bread",
-        "conscientization",
-        "counter-power",
-    ]
+    settings_repo = AgentSettingsRepository()
+    saved_all = await settings_repo.get_all_settings()
 
     stats = {}
-    for name in agents:
+    for name, agent_class in AGENT_CLASSES.items():
         agent_stats = await stats_repo.get_stats(name)
+        default_enabled = agent_class().config.get("enabled", True)
+        saved = saved_all.get(name)
+        enabled = bool(saved.get("enabled", default_enabled)) if saved is not None else bool(default_enabled)
         stats[name] = AgentStatsResponse(
             stats={
                 "agent_name": name,
-                "enabled": True if name != "inventory-agent" else False,
+                "enabled": enabled,
                 "last_run": agent_stats.last_run,
                 "proposals_created": agent_stats.proposals_created,
                 "total_runs": agent_stats.total_runs,
@@ -418,27 +437,17 @@ async def get_agent_stats(agent_name: str, _caller: User = Depends(require_auth)
     """
     from app.database.agent_stats_repository import AgentStatsRepository
 
-    if agent_name not in [
-        "commons-router",
-        "mutual-aid-matchmaker",
-        "perishables-dispatcher",
-        "work-party-scheduler",
-        "permaculture-planner",
-        "education-pathfinder",
-        "inventory-agent",
-        "conquest-of-bread",
-        "conscientization",
-        "counter-power",
-    ]:
+    if agent_name not in AGENT_CLASSES:
         raise HTTPException(status_code=404, detail=f"Agent {agent_name} not found")
 
     stats_repo = AgentStatsRepository()
     agent_stats = await stats_repo.get_stats(agent_name)
+    enabled = await _agent_enabled(agent_name)
 
     return AgentStatsResponse(
         stats={
             "agent_name": agent_name,
-            "enabled": True if agent_name != "inventory-agent" else False,
+            "enabled": enabled,
             "last_run": agent_stats.last_run,
             "proposals_created": agent_stats.proposals_created,
             "total_runs": agent_stats.total_runs,
