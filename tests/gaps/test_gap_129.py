@@ -22,6 +22,7 @@ import sqlite3
 import pytest
 
 from app.auth.steward_auth import verify_steward
+from app.database.vouch_repository import VouchRepository
 from app.models.saturnalia import (
     EventStatus,
     SaturnaliaMode,
@@ -50,6 +51,12 @@ async def test_role_swap_triggers_real_steward_inversion(tmp_path, monkeypatch):
     )
     conn.commit()
     conn.close()
+
+    # Members carry trust records (a vouch) so they are eligible to receive
+    # a steward role during the swap.
+    vouch_repo = VouchRepository(db_path)
+    for member_id in MEMBERS:
+        vouch_repo.create_vouch("u1", member_id, "cell-introduction")
 
     # The steward check must run against THIS temp database.
     monkeypatch.setenv("DB_PATH", db_path)

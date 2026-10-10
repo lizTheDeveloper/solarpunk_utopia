@@ -24,6 +24,7 @@ from app.models.saturnalia import (
     SwapStatus,
 )
 from app.database.saturnalia_repository import SaturnaliaRepository
+from app.database.vouch_repository import VouchRepository
 
 
 class SaturnaliaService:
@@ -362,10 +363,13 @@ class SaturnaliaService:
         """Activate role swap mode: temporarily invert steward roles in the cell.
 
         Each active cell steward hands the steward role to a different active
-        member of the cell for the duration of the event. The inversion is
-        applied to the real cell_memberships roles (the same rows the
-        steward check in app/auth/steward_auth.py reads) and recorded as
-        role swaps so complete_event can restore the original roles.
+        member of the cell for the duration of the event. Only members with a
+        trust record (an active vouch in the web of trust) are eligible to
+        receive a steward role, and users who recorded a ROLE_SWAP opt-out
+        are never selected. The inversion is applied to the real
+        cell_memberships roles (the same rows the steward check in
+        app/auth/steward_auth.py reads) and recorded as role swaps so
+        complete_event can restore the original roles.
 
         Role swaps only apply to cell-scoped configurations. A database
         without the cells system has no cell roles to swap, so no swaps are
@@ -378,8 +382,26 @@ class SaturnaliaService:
             return
 
         cell_id = config.cell_id
-        stewards = self.repo.get_cell_stewards(cell_id)
-        candidates = self.repo.get_cell_member_candidates(cell_id)
+
+        # Users who recorded a ROLE_SWAP opt-out keep their role and are
+        # never made a temporary steward.
+        def opted_out(user_id: str) -> bool:
+            return self.is_user_opted_out(user_id, SaturnaliaMode.ROLE_SWAP, scope_id=cell_id)
+
+        stewards = [
+            user_id
+            for user_id in self.repo.get_cell_stewards(cell_id)
+            if not opted_out(user_id)
+        ]
+        # A member can only receive a steward role for the event if the web
+        # of trust already has an active vouch for them.
+        vouch_repo = VouchRepository(self.repo.db_path)
+        candidates = [
+            user_id
+            for user_id in self.repo.get_cell_member_candidates(cell_id)
+            if not opted_out(user_id)
+            and len(vouch_repo.get_vouches_for_user(user_id, include_revoked=False)) > 0
+        ]
 
         pool = list(candidates)
         self._rng.shuffle(pool)
