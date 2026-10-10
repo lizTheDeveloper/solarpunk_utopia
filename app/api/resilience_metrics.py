@@ -22,8 +22,7 @@ from app.models.resilience_metrics import (
     ResilienceDimension,
 )
 from app.services.resilience_metrics_service import ResilienceMetricsService
-from app.api.cells import get_current_user
-from app.auth.middleware import require_steward
+from app.auth.middleware import require_auth, require_steward
 from app.auth.models import User
 
 router = APIRouter(prefix="/resilience", tags=["resilience"])
@@ -49,7 +48,8 @@ class ThreatScenarioRequest(BaseModel):
 @router.get("/network/health", response_model=NetworkHealth)
 async def get_network_health(
     compute_fresh: bool = False,
-    period_days: int = 30
+    period_days: int = 30,
+    user: User = Depends(require_auth)
 ):
     """
     Get network health metrics.
@@ -57,7 +57,7 @@ async def get_network_health(
     If compute_fresh=true, computes new snapshot.
     Otherwise returns latest cached snapshot.
 
-    Available to all members (aggregate data only).
+    Available to all authenticated members (aggregate data only).
     """
     service = ResilienceMetricsService(db_path="data/cells.db")
 
@@ -74,12 +74,15 @@ async def get_network_health(
 
 
 @router.get("/network/health/history", response_model=List[NetworkHealth])
-async def get_network_health_history(days: int = 30):
+async def get_network_health_history(
+    days: int = 30,
+    user: User = Depends(require_auth)
+):
     """
     Get network health history for the last N days.
 
     Returns time series of health snapshots.
-    Available to all members.
+    Available to all authenticated members.
     """
     service = ResilienceMetricsService(db_path="data/cells.db")
     history = service.repository.get_network_health_history(days=days)
@@ -90,7 +93,7 @@ async def get_network_health_history(days: int = 30):
 @router.post("/network/health/compute", response_model=NetworkHealth)
 async def compute_network_health(
     request: ComputeHealthRequest,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Manually trigger network health computation.
@@ -112,18 +115,18 @@ async def get_cell_health(
     cell_id: str,
     compute_fresh: bool = False,
     period_days: int = 30,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_steward)
 ):
     """
     Get health metrics for a specific cell.
 
     Only visible to cell stewards (privacy).
     If compute_fresh=true, computes new snapshot.
+
+    Steward access is enforced by the standard require_steward
+    dependency (trust >= 0.9).
     """
     service = ResilienceMetricsService(db_path="data/cells.db")
-
-    # Verify user is a steward of this cell
-    await _verify_cell_steward(cell_id, user_id)
 
     if compute_fresh:
         health = await service.compute_cell_health(cell_id=cell_id, period_days=period_days)
@@ -139,7 +142,7 @@ async def get_cell_health(
 
 @router.get("/cells/health", response_model=List[CellHealth])
 async def get_all_cell_health(
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Get health for all cells.
@@ -157,17 +160,15 @@ async def get_all_cell_health(
 async def compute_cell_health(
     cell_id: str,
     request: ComputeHealthRequest,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_steward)
 ):
     """
     Manually trigger cell health computation.
 
-    Only cell stewards can trigger computation.
+    Only cell stewards can trigger computation. Steward access is
+    enforced by the standard require_steward dependency (trust >= 0.9).
     """
     service = ResilienceMetricsService(db_path="data/cells.db")
-
-    # Verify user is a steward of this cell
-    await _verify_cell_steward(cell_id, user_id)
 
     health = await service.compute_cell_health(cell_id=cell_id, period_days=request.period_days)
 
@@ -181,7 +182,7 @@ async def compute_cell_health(
 @router.get("/vulnerability", response_model=VulnerabilityReport)
 async def get_vulnerability_report(
     compute_fresh: bool = False,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Get vulnerability report showing single points of failure.
@@ -205,7 +206,7 @@ async def get_vulnerability_report(
 
 @router.post("/vulnerability/compute", response_model=VulnerabilityReport)
 async def compute_vulnerability_report(
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Manually trigger vulnerability analysis.
@@ -226,7 +227,7 @@ async def compute_vulnerability_report(
 async def get_flow_analysis(
     compute_fresh: bool = False,
     period_days: int = 30,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Get resource flow analysis between cells.
@@ -251,7 +252,7 @@ async def get_flow_analysis(
 @router.post("/flow/compute", response_model=FlowAnalysis)
 async def compute_flow_analysis(
     request: ComputeHealthRequest,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Manually trigger flow analysis.
@@ -271,7 +272,7 @@ async def compute_flow_analysis(
 @router.post("/threat/scenario", response_model=ThreatScenario)
 async def run_threat_scenario(
     request: ThreatScenarioRequest,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Run a "what if" threat scenario.
@@ -289,7 +290,7 @@ async def run_threat_scenario(
         scenario_name=request.scenario_name,
         scenario_type=request.scenario_type,
         target_ids=request.target_ids,
-        run_by=user_id,
+        run_by=user.id,
     )
 
     return scenario
@@ -298,7 +299,7 @@ async def run_threat_scenario(
 @router.get("/threat/scenarios", response_model=List[ThreatScenario])
 async def get_threat_scenarios(
     limit: int = 10,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Get recent threat scenario runs.
@@ -321,7 +322,7 @@ async def get_health_trend(
     dimension: ResilienceDimension,
     cell_id: Optional[str] = None,
     days: int = 30,
-    user: User = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Get health trend for a specific dimension.
@@ -357,26 +358,3 @@ async def get_health_trend(
 
     return trend
 
-
-# ============================================================
-# HELPER FUNCTIONS
-# ============================================================
-
-async def _verify_cell_steward(cell_id: str, user_id: str):
-    """Verify that user is a steward of the given cell."""
-    from app.database import get_db
-
-    db = await get_db()
-
-    cursor = await db.execute("""
-        SELECT role FROM cell_memberships
-        WHERE cell_id = ? AND user_id = ? AND is_active = 1
-    """, (cell_id, user_id))
-
-    membership = await cursor.fetchone()
-
-    if not membership or membership[0] != 'steward':
-        raise HTTPException(
-            status_code=403,
-            detail="Only cell stewards can access this endpoint"
-        )
