@@ -9,7 +9,7 @@ Tests the detection of emergent power structures:
 
 import pytest
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from valueflows_node.app.services.bakunin_analytics_service import BakuninAnalyticsService
@@ -83,44 +83,44 @@ def test_detect_battery_warlord(test_db):
     bob_id = "agent:bob"
 
     cursor.execute("INSERT INTO agents (id, name, agent_type, created_at) VALUES (?, ?, ?, ?)",
-                   (dave_id, "Dave", "person", datetime.now(datetime.UTC).isoformat()))
+                   (dave_id, "Dave", "person", datetime.now(timezone.utc).isoformat()))
     cursor.execute("INSERT INTO agents (id, name, agent_type, created_at) VALUES (?, ?, ?, ?)",
-                   (alice_id, "Alice", "person", datetime.now(datetime.UTC).isoformat()))
+                   (alice_id, "Alice", "person", datetime.now(timezone.utc).isoformat()))
     cursor.execute("INSERT INTO agents (id, name, agent_type, created_at) VALUES (?, ?, ?, ?)",
-                   (bob_id, "Bob", "person", datetime.now(datetime.UTC).isoformat()))
+                   (bob_id, "Bob", "person", datetime.now(timezone.utc).isoformat()))
 
     # Create critical resource (battery charging)
     battery_id = "resource:battery-charging"
     cursor.execute("""
         INSERT INTO resource_specs (id, name, category, critical, criticality_reason, criticality_category, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (battery_id, "Battery Charging", "tools", True, "Only power source", "power", datetime.now(datetime.UTC).isoformat()))
+    """, (battery_id, "Battery Charging", "tools", True, "Only power source", "power", datetime.now(timezone.utc).isoformat()))
 
     # Dave offers 8 battery charging sessions (80% of total 10)
     for i in range(8):
         cursor.execute("""
             INSERT INTO listings (id, listing_type, resource_spec_id, agent_id, status, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, (f"listing:dave-battery-{i}", "offer", battery_id, dave_id, "active", datetime.now(datetime.UTC).isoformat()))
+        """, (f"listing:dave-battery-{i}", "offer", battery_id, dave_id, "active", datetime.now(timezone.utc).isoformat()))
 
     # Alice offers 1
     cursor.execute("""
         INSERT INTO listings (id, listing_type, resource_spec_id, agent_id, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, ("listing:alice-battery", "offer", battery_id, alice_id, "active", datetime.now(datetime.UTC).isoformat()))
+    """, ("listing:alice-battery", "offer", battery_id, alice_id, "active", datetime.now(timezone.utc).isoformat()))
 
     # Bob offers 1
     cursor.execute("""
         INSERT INTO listings (id, listing_type, resource_spec_id, agent_id, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, ("listing:bob-battery", "offer", battery_id, bob_id, "active", datetime.now(datetime.UTC).isoformat()))
+    """, ("listing:bob-battery", "offer", battery_id, bob_id, "active", datetime.now(timezone.utc).isoformat()))
 
     # Create exchanges showing 5 people depend on Dave
     for i in range(5):
         cursor.execute("""
             INSERT INTO exchanges (id, provider_id, receiver_id, resource_spec_id, status, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, (f"exchange:dave-{i}", dave_id, f"agent:person-{i}", battery_id, "completed", datetime.now(datetime.UTC).isoformat()))
+        """, (f"exchange:dave-{i}", dave_id, f"agent:person-{i}", battery_id, "completed", datetime.now(timezone.utc).isoformat()))
 
     test_db.commit()
 
@@ -184,36 +184,38 @@ def test_detect_battery_warlord(test_db):
 
     # Re-insert data
     cursor2.execute("INSERT INTO agents VALUES (?, ?, ?, ?, ?)",
-                    (dave_id, "Dave", "person", "active", datetime.now(datetime.UTC).isoformat()))
+                    (dave_id, "Dave", "person", "active", datetime.now(timezone.utc).isoformat()))
     cursor2.execute("INSERT INTO agents VALUES (?, ?, ?, ?, ?)",
-                    (alice_id, "Alice", "person", "active", datetime.now(datetime.UTC).isoformat()))
+                    (alice_id, "Alice", "person", "active", datetime.now(timezone.utc).isoformat()))
     cursor2.execute("INSERT INTO agents VALUES (?, ?, ?, ?, ?)",
-                    (bob_id, "Bob", "person", "active", datetime.now(datetime.UTC).isoformat()))
+                    (bob_id, "Bob", "person", "active", datetime.now(timezone.utc).isoformat()))
 
     cursor2.execute("INSERT INTO resource_specs VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (battery_id, "Battery Charging", "tools", True, "Only power source", "power", datetime.now(datetime.UTC).isoformat()))
+                    (battery_id, "Battery Charging", "tools", True, "Only power source", "power", datetime.now(timezone.utc).isoformat()))
 
     for i in range(8):
         cursor2.execute("INSERT INTO listings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (f"listing:dave-battery-{i}", "offer", battery_id, dave_id, 0, "active", None, datetime.now(datetime.UTC).isoformat()))
+                        (f"listing:dave-battery-{i}", "offer", battery_id, dave_id, 0, "active", None, datetime.now(timezone.utc).isoformat()))
 
     cursor2.execute("INSERT INTO listings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    ("listing:alice-battery", "offer", battery_id, alice_id, 0, "active", None, datetime.now(datetime.UTC).isoformat()))
+                    ("listing:alice-battery", "offer", battery_id, alice_id, 0, "active", None, datetime.now(timezone.utc).isoformat()))
     cursor2.execute("INSERT INTO listings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    ("listing:bob-battery", "offer", battery_id, bob_id, 0, "active", None, datetime.now(datetime.UTC).isoformat()))
+                    ("listing:bob-battery", "offer", battery_id, bob_id, 0, "active", None, datetime.now(timezone.utc).isoformat()))
 
     for i in range(5):
         cursor2.execute("INSERT INTO exchanges VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        (f"exchange:dave-{i}", dave_id, f"agent:person-{i}", battery_id, "completed", None, datetime.now(datetime.UTC).isoformat()))
+                        (f"exchange:dave-{i}", dave_id, f"agent:person-{i}", battery_id, "completed", None, datetime.now(timezone.utc).isoformat()))
 
     conn2.commit()
 
     # Write to temp file
     import tempfile
-    with tempfile.NamedTemporaryFile(mode='wb', delete=False, suffix='.db') as f:
-        for line in conn2.iterdump():
-            f.write(f"{line}\n".encode('utf-8'))
-        temp_path = f.name
+    import os
+    fd, temp_path = tempfile.mkstemp(suffix='.db')
+    os.close(fd)
+    file_conn = sqlite3.connect(temp_path)
+    conn2.backup(file_conn)
+    file_conn.close()
 
     conn2.close()
 
@@ -244,36 +246,38 @@ def test_detect_skill_gatekeeper(test_db):
     # Create agents
     alice_id = "agent:alice"
     cursor.execute("INSERT INTO agents (id, name, agent_type, created_at) VALUES (?, ?, ?, ?)",
-                   (alice_id, "Alice", "person", datetime.now(datetime.UTC).isoformat()))
+                   (alice_id, "Alice", "person", datetime.now(timezone.utc).isoformat()))
 
     # Create critical skill (bike repair)
     bike_repair_id = "resource:bike-repair"
     cursor.execute("""
         INSERT INTO resource_specs (id, name, category, critical, criticality_reason, criticality_category, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (bike_repair_id, "Bike Repair", "skills", True, "Only mechanic", "skills", datetime.now(datetime.UTC).isoformat()))
+    """, (bike_repair_id, "Bike Repair", "skills", True, "Only mechanic", "skills", datetime.now(timezone.utc).isoformat()))
 
     # Alice is the ONLY person offering bike repair
     cursor.execute("""
         INSERT INTO listings (id, listing_type, resource_spec_id, agent_id, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, ("listing:alice-bike", "offer", bike_repair_id, alice_id, "active", datetime.now(datetime.UTC).isoformat()))
+    """, ("listing:alice-bike", "offer", bike_repair_id, alice_id, "active", datetime.now(timezone.utc).isoformat()))
 
     # 10 people have depended on Alice for bike repair
     for i in range(10):
         cursor.execute("""
             INSERT INTO exchanges (id, provider_id, receiver_id, resource_spec_id, status, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, (f"exchange:alice-bike-{i}", alice_id, f"agent:person-{i}", bike_repair_id, "completed", datetime.now(datetime.UTC).isoformat()))
+        """, (f"exchange:alice-bike-{i}", alice_id, f"agent:person-{i}", bike_repair_id, "completed", datetime.now(timezone.utc).isoformat()))
 
     test_db.commit()
 
     # Save to file
     import tempfile
-    with tempfile.NamedTemporaryFile(mode='wb', delete=False, suffix='.db') as f:
-        for line in test_db.iterdump():
-            f.write(f"{line}\n".encode('utf-8'))
-        temp_path = f.name
+    import os
+    fd, temp_path = tempfile.mkstemp(suffix='.db')
+    os.close(fd)
+    file_conn = sqlite3.connect(temp_path)
+    test_db.backup(file_conn)
+    file_conn.close()
 
     # Test
     service = BakuninAnalyticsService(temp_path)

@@ -82,8 +82,8 @@ def test_power_outage_detection():
     service = MycelialHealthMonitorService()
 
     # Create mock reports of nodes on battery
-    from datetime import datetime
-    now = datetime.now(datetime.UTC).isoformat()
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
 
     node_reports = [
         {
