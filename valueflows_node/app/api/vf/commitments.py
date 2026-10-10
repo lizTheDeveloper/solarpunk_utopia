@@ -1,5 +1,8 @@
 """Commitments API Endpoints - GAP-69"""
 
+import logging
+import sqlite3
+
 from fastapi import APIRouter, HTTPException, Depends
 from datetime import datetime
 from typing import Optional, List
@@ -14,6 +17,8 @@ from ...auth.middleware import require_auth
 from ...auth.models import User
 
 router = APIRouter(prefix="/vf/commitments", tags=["commitments"])
+
+logger = logging.getLogger(__name__)
 
 
 @router.get("/", response_model=dict)
@@ -221,5 +226,9 @@ async def delete_commitment(
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except sqlite3.Error:
+        # GAP-168: never echo raw SQL/internal error text back to the client
+        raise HTTPException(status_code=400, detail="Unable to delete commitment")
+    except Exception:
+        logger.error("Unexpected error deleting commitment %s", commitment_id, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
