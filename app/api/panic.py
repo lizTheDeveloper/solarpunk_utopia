@@ -6,12 +6,15 @@ OPSEC-critical endpoints:
 - Check burn notice status
 - Recover from seed phrase
 """
+import os
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 
 from app.services.panic_service import PanicService
+from app.services.bundle_service import BundleService
+from app.services.crypto_service import CryptoService
 from app.auth.middleware import get_current_user
 
 router = APIRouter(prefix="/api/panic", tags=["panic"])
@@ -68,9 +71,17 @@ class RecoverFromSeedPhraseRequest(BaseModel):
 # ===== Dependency Injection =====
 
 def get_panic_service() -> PanicService:
-    """Get panic service instance."""
-    # TODO: Get from dependency injection container
-    return PanicService(db_path="data/solarpunk.db")
+    """Get panic service instance.
+
+    The panic service MUST have a real BundleService injected: burn
+    notices and "all clear" messages are only meaningful if they are
+    actually signed and enqueued for DTN propagation.
+    """
+    db_path = os.environ.get("PANIC_DB_PATH", "data/solarpunk.db")
+    return PanicService(
+        db_path=db_path,
+        bundle_service=BundleService(CryptoService()),
+    )
 
 
 # ===== Duress PIN Endpoints =====

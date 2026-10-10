@@ -10,6 +10,7 @@ Handles all panic features:
 CRITICAL: All wipes must be SECURE (overwrite, not just delete).
 """
 import bcrypt
+import logging
 import os
 import sqlite3
 import secrets
@@ -39,6 +40,8 @@ from app.models.bundle import BundleCreate
 from app.models.priority import Priority, Audience, Topic, ReceiptPolicy
 from app.services.bundle_service import BundleService
 from app.services.crypto_service import CryptoService
+
+logger = logging.getLogger(__name__)
 
 
 class PanicService:
@@ -200,7 +203,9 @@ class PanicService:
         # Propagate immediately to network
         await self.propagate_burn_notice(notice.id)
 
-        return notice
+        # Return the persisted state (propagation updates status and
+        # propagated_at); never a stale in-memory copy.
+        return self.repo.get_burn_notice(notice.id) or notice
 
     async def propagate_burn_notice(self, notice_id: str) -> bool:
         """Propagate burn notice to network via DTN.
@@ -211,11 +216,15 @@ class PanicService:
         if not notice:
             return False
 
-        # If bundle service not available, fall back to marking as sent
-        # (for backward compatibility during transition)
+        # No DTN path available: do NOT fake delivery. The notice stays
+        # PENDING so it can be propagated once a bundle service exists.
         if not self.bundle_service:
-            self.repo.update_burn_notice_status(notice_id, BurnNoticeStatus.SENT)
-            return True
+            logger.warning(
+                "Burn notice %s for user %s NOT propagated: no bundle "
+                "service available; status remains PENDING",
+                notice_id, notice.user_id,
+            )
+            return False
 
         # Create DTN bundle for burn notice propagation
         bundle_create = BundleCreate(
