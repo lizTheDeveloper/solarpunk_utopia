@@ -51,6 +51,13 @@ class ExchangeRepository(BaseRepository[Exchange]):
         self.conn.commit()
         return exchange
 
+    def find_by_agent(self, agent_id: str) -> List[Exchange]:
+        query = "SELECT * FROM exchanges WHERE (provider_id = ? OR receiver_id = ?)"
+        params = [agent_id, agent_id]
+        query += " ORDER BY created_at DESC"
+        rows = self._fetch_all(query, tuple(params))
+        return [Exchange.from_dict(row) for row in rows]
+
     def find_upcoming(self, agent_id: str = None) -> List[Exchange]:
         query = """
             SELECT * FROM exchanges WHERE status IN ('planned', 'in_progress')

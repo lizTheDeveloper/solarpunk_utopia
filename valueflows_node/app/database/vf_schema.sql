@@ -345,6 +345,8 @@ CREATE TABLE IF NOT EXISTS commitments (
     updated_at TEXT,
     author TEXT,
     signature TEXT,
+    provider_id TEXT,
+    receiver_id TEXT,
     FOREIGN KEY (agent_id) REFERENCES agents(id),
     FOREIGN KEY (resource_spec_id) REFERENCES resource_specs(id),
     FOREIGN KEY (exchange_id) REFERENCES exchanges(id),
@@ -355,6 +357,8 @@ CREATE TABLE IF NOT EXISTS commitments (
 
 CREATE INDEX IF NOT EXISTS idx_commitments_agent ON commitments(agent_id);
 CREATE INDEX IF NOT EXISTS idx_commitments_status ON commitments(status);
+CREATE INDEX IF NOT EXISTS idx_commitments_provider ON commitments(provider_id);
+CREATE INDEX IF NOT EXISTS idx_commitments_receiver ON commitments(receiver_id);
 CREATE INDEX IF NOT EXISTS idx_commitments_due_date ON commitments(due_date) WHERE due_date IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_commitments_exchange ON commitments(exchange_id);
 CREATE INDEX IF NOT EXISTS idx_commitments_process ON commitments(process_id);

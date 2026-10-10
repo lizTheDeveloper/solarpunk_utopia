@@ -1,5 +1,8 @@
 """Commitments API Endpoints - GAP-69"""
 
+import logging
+import sqlite3
+
 from fastapi import APIRouter, HTTPException, Depends
 from datetime import datetime
 from typing import Optional, List
@@ -14,6 +17,8 @@ from ...auth.middleware import require_auth
 from ...auth.models import User
 
 router = APIRouter(prefix="/vf/commitments", tags=["commitments"])
+
+logger = logging.getLogger(__name__)
 
 
 @router.get("/", response_model=dict)
@@ -80,13 +85,26 @@ async def create_commitment(commitment_data: CommitmentCreate):
     - String lengths reasonable
     """
     try:
-        # Convert validated Pydantic model to dict
+        # Convert validated Pydantic model to a real Commitment.
+        # The API expresses the commitment in terms of its parties
+        # (provider -> receiver); the committing party is the provider,
+        # and the action of this endpoint is to deliver the resource.
         data = commitment_data.model_dump()
 
-        data["id"] = f"commitment:{uuid.uuid4()}"
-        data["created_at"] = datetime.now().isoformat()
-
-        commitment = Commitment.from_dict(data)
+        commitment = Commitment(
+            id=f"commitment:{uuid.uuid4()}",
+            agent_id=data["provider"],
+            action="deliver",
+            provider_id=data["provider"],
+            receiver_id=data["receiver"],
+            resource_spec_id=data["resource_spec_id"],
+            quantity=data["quantity"],
+            unit=data["unit"],
+            due_date=data["due"],
+            note=data["note"],
+            created_at=datetime.now(),
+            author=data["provider"],
+        )
 
         db = get_database()
         db.connect()
@@ -128,7 +146,14 @@ async def update_commitment(commitment_id: str, updates: CommitmentUpdate):
 
         # Update fields from validated model
         for key, value in update_dict.items():
-            if hasattr(commitment, key):
+            if key == "status":
+                commitment.status = CommitmentStatus(value)
+            elif key == "finished":
+                if value:
+                    commitment.status = CommitmentStatus.FULFILLED
+            elif key == "due":
+                commitment.due_date = value
+            elif key in ("quantity", "unit", "note"):
                 setattr(commitment, key, value)
 
         updated_commitment = commitment_repo.update(commitment)
@@ -182,8 +207,8 @@ async def delete_commitment(
             raise HTTPException(status_code=404, detail="Commitment not found")
 
         # Check authorization - only provider or receiver can delete
-        is_provider = commitment.provider == current_user.id
-        is_receiver = commitment.receiver == current_user.id
+        is_provider = commitment.provider_id is not None and commitment.provider_id == current_user.id
+        is_receiver = commitment.receiver_id is not None and commitment.receiver_id == current_user.id
 
         if not is_provider and not is_receiver:
             db.close()
@@ -201,5 +226,9 @@ async def delete_commitment(
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except sqlite3.Error:
+        # GAP-168: never echo raw SQL/internal error text back to the client
+        raise HTTPException(status_code=400, detail="Unable to delete commitment")
+    except Exception:
+        logger.error("Unexpected error deleting commitment %s", commitment_id, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")

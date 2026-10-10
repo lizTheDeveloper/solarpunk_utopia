@@ -150,8 +150,8 @@ export const valueflowsApi = {
 
   // Commitments
   getCommitments: async (): Promise<Commitment[]> => {
-    const response = await api.get<Commitment[]>('/commitments');
-    return response.data;
+    const response = await api.get<{ commitments: Commitment[]; count: number } | Commitment[]>('/commitments');
+    return Array.isArray(response.data) ? response.data : response.data.commitments;
   },
 
   getCommitment: async (id: string): Promise<Commitment> => {

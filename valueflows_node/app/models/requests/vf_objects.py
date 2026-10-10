@@ -10,6 +10,7 @@ from datetime import datetime
 
 # Import VF enum types
 from ..vf.resource_spec import ResourceCategory
+from ..vf.commitment import CommitmentStatus
 
 
 class ResourceSpecCreate(BaseModel):
@@ -143,6 +144,20 @@ class CommitmentUpdate(BaseModel):
     due: Optional[datetime] = None
     note: Optional[str] = Field(None, max_length=2000)
     finished: Optional[bool] = None
+    status: Optional[str] = None
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: Optional[str]) -> Optional[str]:
+        """Ensure status is a valid CommitmentStatus value when provided"""
+        if v is None:
+            return v
+        try:
+            CommitmentStatus(v)
+        except ValueError:
+            valid = [s.value for s in CommitmentStatus]
+            raise ValueError(f"status must be one of {valid}")
+        return v
 
     class Config:
         json_schema_extra = {
