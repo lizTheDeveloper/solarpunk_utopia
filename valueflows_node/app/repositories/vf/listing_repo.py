@@ -184,6 +184,53 @@ class ListingRepository(BaseRepository[Listing]):
         rows = self._fetch_all(query, tuple(params))
         return [Listing.from_dict(row) for row in rows]
 
+    def list_listings(
+        self,
+        listing_type: Optional[str] = None,
+        category: Optional[str] = None,
+        status: Optional[str] = "active",
+        limit: Optional[int] = None,
+    ) -> List[Listing]:
+        """
+        List listings with optional filters.
+
+        Args:
+            listing_type: Filter by 'offer' or 'need'
+            category: Filter by resource spec category
+            status: Filter by status (default: 'active', None for all)
+            limit: Maximum number of results
+
+        Returns:
+            List of matching listings
+        """
+        query = """
+            SELECT l.* FROM listings l
+            LEFT JOIN resource_specs rs ON l.resource_spec_id = rs.id
+            WHERE 1=1
+        """
+        params: list = []
+
+        if listing_type:
+            query += " AND l.listing_type = ?"
+            params.append(listing_type)
+
+        if category:
+            query += " AND rs.category = ?"
+            params.append(category)
+
+        if status:
+            query += " AND l.status = ?"
+            params.append(status)
+
+        query += " ORDER BY l.created_at DESC"
+
+        if limit:
+            query += " LIMIT ?"
+            params.append(limit)
+
+        rows = self._fetch_all(query, tuple(params))
+        return [Listing.from_dict(row) for row in rows]
+
     def find_expiring_soon(self, hours: int = 24) -> List[Listing]:
         """Find listings expiring within specified hours"""
         from datetime import timedelta

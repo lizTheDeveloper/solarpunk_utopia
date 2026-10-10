@@ -40,6 +40,7 @@ class InterCommunityService:
         creator_lat: Optional[float] = None,
         creator_lon: Optional[float] = None,
         blocked_users: Optional[List[str]] = None,
+        visibility_override: Optional[str] = None,
     ) -> bool:
         """
         Check if viewer can see a resource created by creator.
@@ -59,6 +60,8 @@ class InterCommunityService:
             creator_lat: Creator's latitude (optional)
             creator_lon: Creator's longitude (optional)
             blocked_users: List of user IDs viewer has blocked (optional)
+            visibility_override: Per-listing visibility level; falls back to
+                the creator's stored sharing preference when None
 
         Returns:
             True if viewer can see the resource, False otherwise
@@ -70,21 +73,24 @@ class InterCommunityService:
         # Get creator's sharing preference
         preference = self.sharing_pref_repo.get_preference(creator_id)
 
+        # Per-listing visibility wins over the creator's default preference
+        visibility = visibility_override or preference.visibility
+
         # Check visibility level
-        if preference.visibility == VisibilityLevel.MY_CELL:
+        if visibility == VisibilityLevel.MY_CELL:
             # Only same cell can see
             return viewer_cell_id == creator_cell_id and viewer_cell_id is not None
 
-        elif preference.visibility == VisibilityLevel.MY_COMMUNITY:
+        elif visibility == VisibilityLevel.MY_COMMUNITY:
             # Only same community can see
             return viewer_community_id == creator_community_id and viewer_community_id is not None
 
-        elif preference.visibility == VisibilityLevel.TRUSTED_NETWORK:
+        elif visibility == VisibilityLevel.TRUSTED_NETWORK:
             # Anyone with trust >= 0.5 can see
             trust = self._compute_trust_between(viewer_id, creator_id)
             return trust >= 0.5
 
-        elif preference.visibility == VisibilityLevel.ANYONE_LOCAL:
+        elif visibility == VisibilityLevel.ANYONE_LOCAL:
             # Anyone within local_radius_km can see
             if viewer_lat is None or viewer_lon is None or creator_lat is None or creator_lon is None:
                 return False  # Can't compute distance without coordinates
@@ -93,7 +99,7 @@ class InterCommunityService:
             )
             return distance_km <= preference.local_radius_km
 
-        elif preference.visibility == VisibilityLevel.NETWORK_WIDE:
+        elif visibility == VisibilityLevel.NETWORK_WIDE:
             # Anyone with any trust connection (>= 0.1) can see
             trust = self._compute_trust_between(viewer_id, creator_id)
             return trust >= 0.1
