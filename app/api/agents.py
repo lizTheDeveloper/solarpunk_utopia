@@ -661,7 +661,7 @@ async def list_agents() -> Dict:
             "description": config["description"],
             "enabled": settings.get("enabled", True),
             "opt_in": settings.get("opt_in", True),
-            "last_run": stats.last_run.isoformat() if stats and stats.last_run else None,
+            "last_run": stats.last_run,
             "next_scheduled_run": None,  # TODO: implement scheduling
             "run_interval_seconds": settings.get("check_interval_seconds", 3600),
             "config": settings
