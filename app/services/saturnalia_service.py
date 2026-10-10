@@ -428,18 +428,25 @@ class SaturnaliaService:
     # ===== Scheduling Helpers =====
 
     def _calculate_next_start(self, frequency: str) -> datetime:
-        """Calculate next event start time based on frequency."""
+        """Calculate next event start time based on frequency.
+
+        The start falls in the nominal window (365/180/90 days) with a small
+        random day offset so the event does not land on a predictable date.
+        The offset is drawn from the service's own RNG instance, so repeated
+        calls are independent of any other consumer of the process-global
+        random state.
+        """
         now = datetime.now(UTC)
 
         if frequency == 'annually':
             # Random day in next year, same month
-            return now + timedelta(days=365) + timedelta(days=random.randint(-15, 15))
+            return now + timedelta(days=365) + timedelta(days=self._rng.randint(-15, 15))
         elif frequency == 'biannually':
             # Random day in 6 months
-            return now + timedelta(days=180) + timedelta(days=random.randint(-7, 7))
+            return now + timedelta(days=180) + timedelta(days=self._rng.randint(-7, 7))
         elif frequency == 'quarterly':
             # Random day in 3 months
-            return now + timedelta(days=90) + timedelta(days=random.randint(-7, 7))
+            return now + timedelta(days=90) + timedelta(days=self._rng.randint(-7, 7))
         else:  # manual
             # No automatic scheduling
             return None
