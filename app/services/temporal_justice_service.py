@@ -4,7 +4,7 @@ Temporal Justice Service
 Business logic for temporal justice features.
 """
 
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta, UTC, date, time
 from typing import List, Optional, Dict, Any
 
 from app.database.temporal_justice_repository import TemporalJusticeRepository
@@ -107,13 +107,24 @@ class TemporalJusticeService:
         status_enum = SlowExchangeStatus(status) if status else None
         return await self.repo.get_user_slow_exchanges(user_id, status_enum)
 
+    async def get_slow_exchange(
+        self, exchange_id: str
+    ) -> Optional[SlowExchange]:
+        """Get a single slow exchange by id (None if it does not exist)"""
+        return await self.repo.get_slow_exchange_by_id(exchange_id)
+
     async def get_slow_exchanges_needing_check_in(
-        self, days_since_contact: int = 7
+        self, days_since_contact: int = 7, user_id: Optional[str] = None
     ) -> List[SlowExchange]:
-        """Get slow exchanges that haven't had contact recently"""
-        # This would need a custom query - for now return empty
-        # In production, add to repository
-        return []
+        """Get active slow exchanges that haven't had contact recently.
+
+        Exchanges whose last contact is older than `days_since_contact` days,
+        or that were never contacted, need a check-in. Scoped to a single
+        user when `user_id` is given.
+        """
+        return await self.repo.get_slow_exchanges_needing_check_in(
+            days_since_contact=days_since_contact, user_id=user_id
+        )
 
     # Time Contribution Management
 
@@ -252,17 +263,129 @@ class TemporalJusticeService:
         return False
 
     async def get_coordination_suggestions(
-        self, exchange_id: str
+        self, exchange_id: str, weeks_ahead: int = 4
     ) -> List[Dict[str, Any]]:
         """
         Get suggestions for coordinating a slow exchange based on
         both parties' availability windows.
-        """
-        # Would need to:
-        # 1. Get exchange details
-        # 2. Get both users' availability windows
-        # 3. Find overlapping or sequential windows
-        # 4. Suggest coordination times
 
-        # For now, return empty
-        return []
+        Returns concrete start/end datetimes where both parties' windows
+        overlap, for the next `weeks_ahead` weeks. Empty when the exchange
+        does not exist or the parties' windows never overlap.
+        """
+        exchange = await self.repo.get_slow_exchange_by_id(exchange_id)
+        if exchange is None:
+            return []
+
+        offerer_windows = await self.repo.get_user_availability_windows(
+            exchange.offerer_id
+        )
+        requester_windows = await self.repo.get_user_availability_windows(
+            exchange.requester_id
+        )
+
+        # Window times are stored as wall-clock HH:MM strings with no
+        # timezone, so compare against the UTC wall clock.
+        now = datetime.now(UTC).replace(tzinfo=None)
+
+        suggestions: List[Dict[str, Any]] = []
+        seen = set()
+        for offerer_window in offerer_windows:
+            for requester_window in requester_windows:
+                shared = self._shared_window_occurrences(
+                    offerer_window, requester_window, now, weeks_ahead
+                )
+                for start, end in shared:
+                    key = (start, end)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    suggestions.append(
+                        {
+                            "start": start.isoformat(),
+                            "end": end.isoformat(),
+                            "day_of_week": start.weekday(),
+                            "offerer_window_id": offerer_window.id,
+                            "requester_window_id": requester_window.id,
+                        }
+                    )
+
+        return suggestions
+
+    @staticmethod
+    def _parse_hhmm(value: Optional[str]) -> Optional[time]:
+        if not value:
+            return None
+        try:
+            hours, minutes = value.split(":")
+            return time(int(hours), int(minutes))
+        except (ValueError, TypeError):
+            return None
+
+    def _window_occurrences(
+        self, window: AvailabilityWindow, now: datetime, weeks_ahead: int
+    ) -> List[tuple]:
+        """Concrete (start, end) datetimes a window covers in the next
+        `weeks_ahead` weeks. Windows without a fixed time (flexible) yield
+        no occurrences - there is no honest way to pin them to a moment."""
+        occurrences: List[tuple] = []
+
+        if window.recurrence_type == RecurrenceType.WEEKLY and window.day_of_week is not None:
+            start_time = self._parse_hhmm(window.start_time)
+            end_time = self._parse_hhmm(window.end_time)
+            if end_time is None:
+                if start_time is None:
+                    return occurrences
+                end_time = (
+                    datetime.combine(now.date(), start_time)
+                    + timedelta(minutes=window.duration_minutes)
+                ).time()
+            if start_time is None or end_time <= start_time:
+                return occurrences
+
+            last_day = (now + timedelta(weeks=weeks_ahead)).date()
+            day = now.date()
+            while day <= last_day and len(occurrences) < weeks_ahead:
+                if day.weekday() == window.day_of_week:
+                    start = datetime.combine(day, start_time)
+                    end = datetime.combine(day, end_time)
+                    if start >= now:
+                        occurrences.append((start, end))
+                day += timedelta(days=1)
+        elif (
+            window.recurrence_type == RecurrenceType.ONE_TIME
+            and window.specific_date
+            and window.specific_start_time
+        ):
+            start_time = self._parse_hhmm(window.specific_start_time)
+            if start_time is not None:
+                try:
+                    start = datetime.combine(
+                        date.fromisoformat(window.specific_date), start_time
+                    )
+                except ValueError:
+                    start = None
+                if start is not None and start >= now:
+                    end = start + timedelta(minutes=window.duration_minutes)
+                    occurrences.append((start, end))
+
+        return occurrences
+
+    def _shared_window_occurrences(
+        self,
+        window_a: AvailabilityWindow,
+        window_b: AvailabilityWindow,
+        now: datetime,
+        weeks_ahead: int,
+    ) -> List[tuple]:
+        """(start, end) datetimes both windows are free for simultaneously."""
+        shared: List[tuple] = []
+        for start_a, end_a in self._window_occurrences(window_a, now, weeks_ahead):
+            for start_b, end_b in self._window_occurrences(window_b, now, weeks_ahead):
+                if start_a.date() != start_b.date():
+                    continue
+                start = max(start_a, start_b)
+                end = min(end_a, end_b)
+                if start < end:
+                    shared.append((start, end))
+        return shared

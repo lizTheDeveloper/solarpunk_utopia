@@ -231,6 +231,44 @@ class TemporalJusticeRepository:
         )
         await self.db.commit()
 
+    async def get_slow_exchange_by_id(
+        self, exchange_id: str
+    ) -> Optional[SlowExchange]:
+        """Get a single slow exchange by id"""
+        cursor = await self.db.execute(
+            "SELECT * FROM slow_exchanges WHERE id = ?", (exchange_id,)
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        return self._row_to_slow_exchange(row)
+
+    async def get_slow_exchanges_needing_check_in(
+        self, days_since_contact: int = 7, user_id: Optional[str] = None
+    ) -> List[SlowExchange]:
+        """Get active slow exchanges whose last contact is older than the cutoff.
+
+        Exchanges that were never contacted (last_contact_at IS NULL) always
+        need a check-in. Only active states (coordinating, in_progress) are
+        considered. If user_id is given, only exchanges that user is a party
+        to are returned.
+        """
+        cutoff = (datetime.now(UTC) - timedelta(days=days_since_contact)).isoformat()
+        query = """
+            SELECT * FROM slow_exchanges
+            WHERE status IN ('coordinating', 'in_progress')
+            AND (last_contact_at IS NULL OR last_contact_at < ?)
+        """
+        params: List[Any] = [cutoff]
+        if user_id is not None:
+            query += " AND (offerer_id = ? OR requester_id = ?)"
+            params.extend([user_id, user_id])
+        query += " ORDER BY last_contact_at ASC, created_at ASC"
+
+        cursor = await self.db.execute(query, params)
+        rows = await cursor.fetchall()
+        return [self._row_to_slow_exchange(row) for row in rows]
+
     async def get_user_slow_exchanges(
         self, user_id: str, status: Optional[SlowExchangeStatus] = None
     ) -> List[SlowExchange]:
