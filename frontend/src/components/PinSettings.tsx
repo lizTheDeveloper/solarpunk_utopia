@@ -14,6 +14,7 @@ import { securityManager } from '../services/securityManager';
 
 export const PinSettings: React.FC = () => {
   const [pinSet, setPinSet] = useState<boolean | null>(null);
+  const [currentPin, setCurrentPin] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -47,12 +48,21 @@ export const PinSettings: React.FC = () => {
       return;
     }
 
+    if (pinSet && !currentPin) {
+      setError('Enter your current PIN to change it');
+      return;
+    }
+
     setSaving(true);
     try {
-      const response = await axios.post('/auth/set-pin', { pin });
+      const response = await axios.post(
+        '/auth/set-pin',
+        pinSet ? { pin, current_pin: currentPin } : { pin }
+      );
       if (response.status === 200) {
         setPinSet(true);
         securityManager.setPinConfigured(true);
+        setCurrentPin('');
         setPin('');
         setConfirmPin('');
       } else {
@@ -60,7 +70,9 @@ export const PinSettings: React.FC = () => {
       }
     } catch (err) {
       const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-      if (status === 422) {
+      if (status === 401) {
+        setError('Current PIN is incorrect. Too many wrong PINs will sign you out.');
+      } else if (status === 422) {
         setError('PIN must be 4 to 8 digits');
       } else {
         setError('Could not save your PIN. Try again.');
@@ -94,6 +106,19 @@ export const PinSettings: React.FC = () => {
 
       <form onSubmit={handleSubmit} className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row">
+          {pinSet && (
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={8}
+              value={currentPin}
+              onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+              placeholder="Current PIN"
+              aria-label="Current PIN"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 sm:w-32"
+            />
+          )}
           <input
             type="password"
             inputMode="numeric"

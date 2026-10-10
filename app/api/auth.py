@@ -30,6 +30,12 @@ class PinRequest(BaseModel):
         return v
 
 
+class SetPinRequest(PinRequest):
+    """New PIN, plus the current PIN when one is already set."""
+
+    current_pin: Optional[str] = None
+
+
 @router.post("/register", response_model=LoginResponse)
 async def register(user_data: UserCreate):
     """
@@ -82,14 +88,23 @@ async def get_current_user_endpoint(user: Optional[User] = Depends(get_current_u
 
 
 @router.post("/set-pin")
-async def set_pin(request: PinRequest, user: User = Depends(require_auth)):
+async def set_pin(request: SetPinRequest, user: User = Depends(require_auth)):
     """
     Set (or change) the user's PIN for auto-lock re-authentication.
 
     GAP-108: The app auto-locks after 120s of inactivity; unlocking and
     sensitive actions require this PIN. Only a salted PBKDF2 hash is stored.
+
+    Changing an existing PIN requires the current PIN (checked with the same
+    failed-attempt accounting as /verify-pin), otherwise a locked session
+    could simply set a new PIN and unlock itself.
     """
     auth_service = get_auth_service()
+    if await auth_service.has_pin(user.id):
+        if not request.current_pin:
+            raise HTTPException(status_code=401, detail="Current PIN required to change PIN")
+        if not await auth_service.verify_pin(user.id, request.current_pin):
+            raise HTTPException(status_code=401, detail="Invalid PIN")
     await auth_service.set_pin(user.id, request.pin)
     return {"message": "PIN set"}
 

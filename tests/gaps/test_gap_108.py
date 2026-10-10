@@ -206,3 +206,18 @@ def test_correct_pin_resets_the_failure_count(client):
     for _ in range(4):
         client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
     assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(token, csrf)).status_code == 200
+
+
+def test_changing_an_existing_pin_requires_the_current_pin(client):
+    """A locked session must not be able to just set a new PIN and unlock itself."""
+    token = _register(client, "locked")
+    csrf = _csrf(client)
+    h = _headers(token, csrf)
+    assert client.post("/auth/set-pin", json={"pin": "4321"}, headers=h).status_code == 200
+
+    assert client.post("/auth/set-pin", json={"pin": "1111"}, headers=h).status_code == 401
+    assert client.post("/auth/set-pin", json={"pin": "1111", "current_pin": "0000"}, headers=h).status_code == 401
+    assert client.post("/auth/verify-pin", json={"pin": "1111"}, headers=h).status_code == 401, "PIN must be unchanged"
+
+    assert client.post("/auth/set-pin", json={"pin": "1111", "current_pin": "4321"}, headers=h).status_code == 200
+    assert client.post("/auth/verify-pin", json={"pin": "1111"}, headers=h).status_code == 200
