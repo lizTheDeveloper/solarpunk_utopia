@@ -15,6 +15,30 @@ from .framework import BaseAgent, AgentConfig, Proposal, ProposalType
 logger = logging.getLogger(__name__)
 
 
+class WeatherProvider:
+    """
+    Interface for a weather forecast source.
+
+    Implementations may wrap an external weather API or a local
+    forecast cache.  ``get_forecast`` must return an honest forecast
+    string, or None when no forecast data is available for the
+    location/time — implementations must never invent conditions.
+    """
+
+    async def get_forecast(self, location: str, when: datetime) -> Optional[str]:
+        """
+        Get a human-readable forecast note for a location at a time.
+
+        Args:
+            location: Human-readable location name
+            when: Time the work would take place
+
+        Returns:
+            Forecast note, or None if no data is available.
+        """
+        raise NotImplementedError
+
+
 class WorkPartyScheduler(BaseAgent):
     """
     Proposes work party sessions based on Plans and Commitments.
@@ -34,6 +58,7 @@ class WorkPartyScheduler(BaseAgent):
         db_client: Optional[Any] = None,
         bundle_publisher: Optional[Any] = None,
         llm_client: Optional[Any] = None,
+        weather_provider: Optional[WeatherProvider] = None,
     ):
         super().__init__(
             agent_name="work-party-scheduler",
@@ -42,6 +67,7 @@ class WorkPartyScheduler(BaseAgent):
             bundle_publisher=bundle_publisher,
             llm_client=llm_client,
         )
+        self.weather_provider = weather_provider
 
     async def analyze(self) -> List[Proposal]:
         """
@@ -162,7 +188,11 @@ class WorkPartyScheduler(BaseAgent):
             List of participants with availability and skills
         """
         # Query commitments with status 'accepted' (people committed to help)
-        commitments = await self.vf.get_commitments(
+        if self.db_client is None:
+            from ..clients.vf_client import VFClient
+            self.db_client = VFClient()
+
+        commitments = await self.db_client.get_commitments(
             status="accepted",
             plan_id=plan.get("id")
         )
@@ -369,14 +399,31 @@ class WorkPartyScheduler(BaseAgent):
         """
         Get weather forecast note for outdoor work.
 
+        Only outdoor locations get a weather note.  The note always
+        comes from the injected WeatherProvider (e.g. an external
+        weather API); when no provider is configured or it has no
+        data, an empty string is returned rather than a fabricated
+        forecast.
+
         Returns:
             Weather note or empty string
         """
-        # TODO: Integrate with weather API
-        # For now, return placeholder
         location = plan.get("location", "")
-        if any(keyword in location.lower() for keyword in ["garden", "plot", "outdoor"]):
-            # Mock favorable weather for demo
-            return "Weather forecast shows good planting conditions (mild temps, no rain)."
+        if not any(keyword in location.lower() for keyword in ["garden", "plot", "outdoor"]):
+            return ""
 
-        return ""
+        if self.weather_provider is None:
+            logger.debug(
+                f"No weather provider configured; omitting forecast for {location}"
+            )
+            return ""
+
+        try:
+            forecast = await self.weather_provider.get_forecast(location, time)
+        except Exception as e:
+            logger.warning(f"Weather provider failed for {location}: {e}")
+            return ""
+
+        if not forecast:
+            return ""
+        return str(forecast)
