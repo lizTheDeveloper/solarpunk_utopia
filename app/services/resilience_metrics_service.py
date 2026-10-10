@@ -16,6 +16,7 @@ import sqlite3
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime, timedelta, UTC
 from collections import defaultdict
+import os
 import uuid
 import statistics
 
@@ -38,7 +39,9 @@ class ResilienceMetricsService:
     def __init__(self, db_path: str, vouch_db_path: Optional[str] = None, vf_db_path: Optional[str] = None):
         self.db_path = db_path
         self.vouch_db_path = vouch_db_path or db_path
-        self.vf_db_path = vf_db_path or "data/vf_node.db"
+        # Canonical ValueFlows location (VFDatabase default), relative to the
+        # working directory the same way data/cells.db is.
+        self.vf_db_path = vf_db_path or "valueflows_node/app/database/valueflows.db"
         self.repository = ResilienceMetricsRepository(db_path)
 
     # ============================================================
@@ -180,25 +183,28 @@ class ResilienceMetricsService:
         # Query actual completed exchanges from ValueFlows database
         since = (datetime.now(UTC) - timedelta(days=period_days)).isoformat()
 
-        try:
-            # Connect to ValueFlows database
-            vf_conn = sqlite3.connect(self.vf_db_path)
-            vf_cursor = vf_conn.cursor()
+        total_exchanges = 0
+        if os.path.exists(self.vf_db_path):
+            try:
+                # Connect to ValueFlows database
+                vf_conn = sqlite3.connect(self.vf_db_path)
+                try:
+                    vf_cursor = vf_conn.cursor()
 
-            # Count completed exchanges in the period
-            vf_cursor.execute("""
-                SELECT COUNT(*) FROM exchanges
-                WHERE status = 'completed'
-                AND updated_at >= ?
-            """, (since,))
-            result = vf_cursor.fetchone()
-            total_exchanges = result[0] if result else 0
+                    # Count completed exchanges in the period
+                    vf_cursor.execute("""
+                        SELECT COUNT(*) FROM exchanges
+                        WHERE status = 'completed'
+                        AND updated_at >= ?
+                    """, (since,))
+                    result = vf_cursor.fetchone()
+                    total_exchanges = result[0] if result else 0
+                finally:
+                    vf_conn.close()
 
-            vf_conn.close()
-
-        except sqlite3.OperationalError:
-            # Table might not exist yet - fall back to zero
-            total_exchanges = 0
+            except sqlite3.OperationalError:
+                # Table might not exist yet - fall back to zero
+                total_exchanges = 0
 
         active_members = await self._get_active_member_count(conn)
 
@@ -394,7 +400,7 @@ class ResilienceMetricsService:
 
         # Check steward concentration
         cursor.execute("""
-            SELECT COUNT(DISTINCT cell_id) as total_cells
+            SELECT COUNT(DISTINCT id) as total_cells
             FROM cells
         """)
 
@@ -668,9 +674,42 @@ class ResilienceMetricsService:
         cell_id: str,
         period_days: int
     ) -> int:
-        """Get exchange count for a cell in period."""
-        # TODO: Implement based on ValueFlows
-        return 0
+        """Get exchange count for a cell in period.
+
+        Counts completed ValueFlows exchanges where at least one party
+        (provider or receiver) is an active member of the cell.
+        """
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT user_id FROM cell_memberships
+            WHERE cell_id = ? AND is_active = 1
+        """, (cell_id,))
+        member_ids = [row[0] for row in cursor.fetchall()]
+
+        if not member_ids or not os.path.exists(self.vf_db_path):
+            return 0
+
+        since = (datetime.now(UTC) - timedelta(days=period_days)).isoformat()
+
+        try:
+            vf_conn = sqlite3.connect(self.vf_db_path)
+            try:
+                placeholders = ','.join('?' * len(member_ids))
+                vf_cursor = vf_conn.execute(f"""
+                    SELECT COUNT(*) FROM exchanges
+                    WHERE status = 'completed'
+                    AND updated_at >= ?
+                    AND (provider_id IN ({placeholders})
+                         OR receiver_id IN ({placeholders}))
+                """, [since] + member_ids + member_ids)
+                row = vf_cursor.fetchone()
+                return row[0] if row else 0
+            finally:
+                vf_conn.close()
+
+        except sqlite3.OperationalError:
+            # Table might not exist yet - no exchange data
+            return 0
 
     async def _generate_cell_recommendations(
         self,
@@ -761,6 +800,42 @@ class ResilienceMetricsService:
 
         return report
 
+    def _get_exchange_participation(self) -> Tuple[int, Dict[str, int]]:
+        """Get completed-exchange participation from the ValueFlows database.
+
+        Returns (total_completed_exchanges, {user_id: exchanges_involved}).
+        Returns (0, {}) when the ValueFlows database is unavailable.
+        """
+        if not os.path.exists(self.vf_db_path):
+            return 0, {}
+
+        try:
+            vf_conn = sqlite3.connect(self.vf_db_path)
+            try:
+                vf_cursor = vf_conn.cursor()
+                vf_cursor.execute(
+                    "SELECT COUNT(*) FROM exchanges WHERE status = 'completed'"
+                )
+                row = vf_cursor.fetchone()
+                total = row[0] if row else 0
+
+                participants: Dict[str, int] = defaultdict(int)
+                for column in ("provider_id", "receiver_id"):
+                    vf_cursor.execute(f"""
+                        SELECT {column}, COUNT(*) FROM exchanges
+                        WHERE status = 'completed'
+                        GROUP BY {column}
+                    """)
+                    for user_id, count in vf_cursor.fetchall():
+                        participants[user_id] += count
+
+                return total, dict(participants)
+            finally:
+                vf_conn.close()
+
+        except sqlite3.OperationalError:
+            return 0, {}
+
     async def _find_critical_nodes(self, vouch_conn: sqlite3.Connection) -> List[Dict]:
         """Find users with >10% of network activity."""
         cursor = vouch_conn.cursor()
@@ -781,40 +856,184 @@ class ResilienceMetricsService:
             HAVING vouch_count > ?
         """, (total_vouches * 0.10,))
 
+        total_exchanges, participation = self._get_exchange_participation()
+
         critical = []
         for row in cursor.fetchall():
             user_id = row[0]
             vouch_count = row[1]
             percentage = (vouch_count / total_vouches) * 100
 
+            if total_exchanges > 0:
+                resource_percentage = (
+                    participation.get(user_id, 0) / total_exchanges * 100.0
+                )
+            else:
+                resource_percentage = 0.0
+
             critical.append({
                 "node_id": user_id[:16] + "...",  # Truncate for privacy
                 "centrality_score": percentage / 100,
                 "vouch_percentage": percentage,
-                "resource_percentage": 0.0,  # TODO: compute from ValueFlows
+                "resource_percentage": resource_percentage,
                 "risk": f"If this member leaves, {percentage:.1f}% of trust network affected"
             })
 
         return critical
+
+    def _get_user_cells(self, conn: sqlite3.Connection) -> Dict[str, List[str]]:
+        """Map each user to the list of cells they are an active member of."""
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT user_id, cell_id FROM cell_memberships
+            WHERE is_active = 1
+        """)
+        user_to_cells: Dict[str, List[str]] = defaultdict(list)
+        for user_id, cell_id in cursor.fetchall():
+            user_to_cells[user_id].append(cell_id)
+        for cell_list in user_to_cells.values():
+            cell_list.sort()
+        return dict(user_to_cells)
+
+    def _get_inter_cell_edges(
+        self,
+        conn: sqlite3.Connection,
+        vouch_conn: sqlite3.Connection
+    ) -> Tuple[set, Dict[Tuple[str, str], int]]:
+        """Build the inter-cell graph from non-revoked cross-cell vouches.
+
+        Returns (all_cell_ids, edge_counts) where edge_counts maps
+        (cell_a, cell_b) sorted pairs to the number of cross-cell vouches.
+        A vouch between members who share no cell contributes nothing.
+        """
+        user_to_cells = self._get_user_cells(conn)
+
+        cell_cursor = conn.cursor()
+        cell_cursor.execute("SELECT id FROM cells")
+        all_cells = {row[0] for row in cell_cursor.fetchall()}
+
+        edge_counts: Dict[Tuple[str, str], int] = defaultdict(int)
+        vouch_cursor = vouch_conn.cursor()
+        vouch_cursor.execute(
+            "SELECT voucher_id, vouchee_id FROM vouches WHERE revoked = 0"
+        )
+        for voucher_id, vouchee_id in vouch_cursor.fetchall():
+            voucher_cells = user_to_cells.get(voucher_id, [])
+            vouchee_cells = user_to_cells.get(vouchee_id, [])
+            for cell_a in voucher_cells:
+                for cell_b in vouchee_cells:
+                    if cell_a == cell_b:
+                        continue
+                    edge_counts[tuple(sorted((cell_a, cell_b)))] += 1
+
+        return all_cells, dict(edge_counts)
+
+    @staticmethod
+    def _find_bridges(
+        cells: set,
+        edges: Dict[Tuple[str, str], int]
+    ) -> set:
+        """Find bridge edges (Tarjan) in the undirected cell graph.
+
+        An edge whose removal increases the number of connected components.
+        Operates on the simple graph (edge multiplicity ignored): a pair of
+        cells connected by two vouches still has one graph edge.
+        """
+        adjacency: Dict[str, List[str]] = {cell: [] for cell in cells}
+        for cell_a, cell_b in edges:
+            adjacency[cell_a].append(cell_b)
+            adjacency[cell_b].append(cell_a)
+
+        discovery: Dict[str, int] = {}
+        low: Dict[str, int] = {}
+        bridges: set = set()
+        timer = 0
+
+        def dfs(node: str, parent: Optional[str]) -> None:
+            nonlocal timer
+            discovery[node] = low[node] = timer
+            timer += 1
+            for neighbor in adjacency[node]:
+                if neighbor == parent:
+                    continue
+                if neighbor not in discovery:
+                    dfs(neighbor, node)
+                    low[node] = min(low[node], low[neighbor])
+                    if low[neighbor] > discovery[node]:
+                        bridges.add(tuple(sorted((node, neighbor))))
+                else:
+                    low[node] = min(low[node], discovery[neighbor])
+
+        for cell in sorted(cells):
+            if cell not in discovery:
+                dfs(cell, None)
+
+        return bridges
 
     async def _find_critical_edges(
         self,
         conn: sqlite3.Connection,
         vouch_conn: sqlite3.Connection
     ) -> List[Dict]:
-        """Find edges that if removed would isolate cells."""
-        # TODO: Implement graph analysis to find bridges
-        # For now, return empty
-        return []
+        """Find edges that if removed would isolate cells.
+
+        A critical edge is the single vouch linking two cells where that
+        link is a bridge in the inter-cell graph: losing it disconnects
+        part of the network.
+        """
+        all_cells, edge_counts = self._get_inter_cell_edges(conn, vouch_conn)
+        if not edge_counts:
+            return []
+
+        bridges = self._find_bridges(all_cells, edge_counts)
+
+        critical = []
+        for cell_a, cell_b in sorted(bridges):
+            connection_count = edge_counts.get((cell_a, cell_b), 1)
+            if connection_count > 1:
+                # Redundant links exist between these cells
+                continue
+            critical.append({
+                "from_cell": cell_a,
+                "to_cell": cell_b,
+                "connection_count": connection_count,
+                "risk": "Only one connection between these cells; "
+                        "if it breaks, part of the network is isolated"
+            })
+
+        return critical
 
     async def _find_isolated_cells(
         self,
         conn: sqlite3.Connection,
         vouch_conn: sqlite3.Connection
     ) -> List[str]:
-        """Find cells with weak external connections."""
-        # TODO: Implement
-        return []
+        """Find cells with weak external connections.
+
+        A cell is isolated when it has active members but zero cross-cell
+        vouches to any other cell.
+        """
+        all_cells, edge_counts = self._get_inter_cell_edges(conn, vouch_conn)
+        if not all_cells:
+            return []
+
+        connected = {
+            cell
+            for pair in edge_counts
+            for cell in pair
+        }
+
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT DISTINCT cell_id FROM cell_memberships
+            WHERE is_active = 1
+        """)
+        cells_with_members = {row[0] for row in cursor.fetchall()}
+
+        return sorted(
+            cell for cell in all_cells
+            if cell in cells_with_members and cell not in connected
+        )
 
     async def _generate_redundancy_recommendations(
         self,
@@ -876,20 +1095,110 @@ class ResilienceMetricsService:
         """Analyze resource flows between cells.
 
         All data is AGGREGATED by cell - no individual transactions exposed.
+
+        Flows are computed from completed ValueFlows exchanges in the period,
+        attributed to the cells of the provider and receiver. Exchanges
+        whose participants cannot be mapped to an active cell are excluded.
         """
         analysis_time = datetime.now(UTC)
         analysis_id = f"flow-{uuid.uuid4()}"
 
         conn = sqlite3.connect(self.db_path)
 
-        # TODO: Implement based on ValueFlows economic events
-        # For now, return placeholder
+        flows: List[Dict] = []
+        cell_balances: List[Dict] = []
+        imbalanced_cells: List[Dict] = []
 
-        flows = []
-        cell_balances = []
-        imbalanced_cells = []
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, cell_id FROM cell_memberships
+                WHERE is_active = 1
+            """)
+            user_to_cells: Dict[str, List[str]] = defaultdict(list)
+            for user_id, cell_id in cursor.fetchall():
+                user_to_cells[user_id].append(cell_id)
+            for cell_list in user_to_cells.values():
+                cell_list.sort()
 
-        conn.close()
+            since = (datetime.now(UTC) - timedelta(days=period_days)).isoformat()
+
+            pair_counts: Dict[Tuple[str, str], int] = defaultdict(int)
+            pair_quantities: Dict[Tuple[str, str], float] = defaultdict(float)
+            cell_given: Dict[str, float] = defaultdict(float)
+            cell_received: Dict[str, float] = defaultdict(float)
+
+            if os.path.exists(self.vf_db_path):
+                try:
+                    vf_conn = sqlite3.connect(self.vf_db_path)
+                    try:
+                        vf_cursor = vf_conn.execute("""
+                            SELECT provider_id, receiver_id, quantity
+                            FROM exchanges
+                            WHERE status = 'completed'
+                            AND updated_at >= ?
+                        """, (since,))
+                        for provider_id, receiver_id, quantity in vf_cursor.fetchall():
+                            provider_cells = user_to_cells.get(provider_id)
+                            receiver_cells = user_to_cells.get(receiver_id)
+                            if not provider_cells or not receiver_cells:
+                                continue
+
+                            qty = quantity or 0.0
+                            for cell_id in provider_cells:
+                                cell_given[cell_id] += qty
+                            for cell_id in receiver_cells:
+                                cell_received[cell_id] += qty
+
+                            # Attribute the exchange to the primary (sorted)
+                            # cell of each side so flows are deterministic.
+                            key = (provider_cells[0], receiver_cells[0])
+                            pair_counts[key] += 1
+                            pair_quantities[key] += qty
+                    finally:
+                        vf_conn.close()
+
+                except sqlite3.OperationalError:
+                    # No exchange data available yet
+                    pass
+
+            for (from_cell, to_cell) in sorted(pair_counts):
+                flows.append({
+                    "from_cell": from_cell,
+                    "to_cell": to_cell,
+                    "exchange_count": pair_counts[(from_cell, to_cell)],
+                    "total_quantity": pair_quantities[(from_cell, to_cell)],
+                })
+
+            all_cells = sorted({
+                cell_id for cells in user_to_cells.values() for cell_id in cells
+            })
+            for cell_id in all_cells:
+                given = cell_given.get(cell_id, 0.0)
+                received = cell_received.get(cell_id, 0.0)
+                balance = given - received
+                if balance > 0:
+                    status = "net_giver"
+                elif balance < 0:
+                    status = "net_receiver"
+                else:
+                    status = "balanced"
+
+                balance_entry = {
+                    "cell_id": cell_id,
+                    "resources_given": given,
+                    "resources_received": received,
+                    "balance": balance,
+                    "status": status,
+                }
+                cell_balances.append(balance_entry)
+
+                higher = max(given, received)
+                lower = min(given, received)
+                if lower > 0 and higher / lower > 3.0:
+                    imbalanced_cells.append(balance_entry)
+        finally:
+            conn.close()
 
         analysis = FlowAnalysis(
             id=analysis_id,
