@@ -63,11 +63,12 @@ class CareOutreachRepository:
                 id TEXT PRIMARY KEY,
                 assignment_id TEXT NOT NULL,
                 volunteer_id TEXT NOT NULL,
-                timestamp TEXT NOT NULL,
                 note TEXT NOT NULL,
+                contact_type TEXT,
                 needs_identified TEXT,  -- JSON list
                 resources_connected TEXT,  -- JSON list
                 sentiment TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 FOREIGN KEY (assignment_id) REFERENCES outreach_assignments(id),
                 FOREIGN KEY (volunteer_id) REFERENCES care_volunteers(user_id)
             );
@@ -365,7 +366,7 @@ class CareOutreachRepository:
         """Add note to assignment"""
         self.conn.execute("""
             INSERT INTO outreach_notes (
-                id, assignment_id, volunteer_id, timestamp,
+                id, assignment_id, volunteer_id, created_at,
                 note, needs_identified, resources_connected, sentiment
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (
@@ -384,11 +385,11 @@ class CareOutreachRepository:
     def get_assignment_notes(self, assignment_id: str) -> List[OutreachNote]:
         """Get all notes for an assignment"""
         rows = self.conn.execute("""
-            SELECT id, assignment_id, volunteer_id, timestamp,
+            SELECT id, assignment_id, volunteer_id, created_at,
                    note, needs_identified, resources_connected, sentiment
             FROM outreach_notes
             WHERE assignment_id = ?
-            ORDER BY timestamp ASC
+            ORDER BY created_at ASC
         """, (assignment_id,)).fetchall()
 
         return [
@@ -511,7 +512,7 @@ class CareOutreachRepository:
         # (First note with sentiment "opening_up" or needs identified)
         avg_time = self.conn.execute("""
             SELECT AVG(
-                CAST((julianday(n.timestamp) - julianday(a.started_at)) AS REAL)
+                CAST((julianday(n.created_at) - julianday(a.started_at)) AS REAL)
             )
             FROM outreach_notes n
             JOIN outreach_assignments a ON n.assignment_id = a.id

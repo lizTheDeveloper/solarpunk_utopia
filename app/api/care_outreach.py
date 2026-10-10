@@ -17,6 +17,7 @@ Routes:
 """
 from app.auth.models import User
 from app.auth.middleware import require_auth
+from app.auth.middleware import require_user_id
 
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
@@ -101,17 +102,65 @@ def get_care_service() -> CareOutreachService:
 
 # --- Endpoints ---
 
+def _require_registered_volunteer(service: CareOutreachService, user_id: str):
+    """The caller must be a registered care volunteer (403 otherwise)."""
+    volunteer = service.outreach_repo.get_volunteer(user_id)
+    if volunteer is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Only registered care volunteers may perform this action"
+        )
+    return volunteer
+
+
+def _require_self_or_volunteer(
+    service: CareOutreachService, target_user_id: str, caller_id: str
+):
+    """Revealing someone's care status links them to a vulnerable
+    situation, so only the person themselves or a registered care
+    volunteer may read it (403 otherwise)."""
+    if target_user_id == caller_id:
+        return
+    if service.outreach_repo.get_volunteer(caller_id) is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Care status is only visible to the person and registered care volunteers"
+        )
+
+
+def _require_assignment_holder(service: CareOutreachService, assignment_id: str, caller_id: str):
+    """The caller must be the registered volunteer holding the assignment."""
+    _require_registered_volunteer(service, caller_id)
+    assignment = service.outreach_repo.get_assignment(assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    if assignment.outreach_volunteer_id != caller_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You may only act on assignments you hold"
+        )
+    return assignment
+
+
 @router.post("/volunteers")
 def register_volunteer(
     request: RegisterVolunteerRequest,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    user_id: str = Depends(require_user_id),
 ):
     """Register as a care volunteer
 
     You cannot care for someone through a bot. This requires real humans.
+    You can only register yourself.
     """
+    if request.user_id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only register yourself as a care volunteer"
+        )
+
     volunteer = service.register_volunteer(
-        user_id=request.user_id,
+        user_id=user_id,
         name=request.name,
         training=request.training,
         supervision_partner_id=request.supervision_partner_id,
@@ -155,12 +204,16 @@ def get_available_volunteers(
 @router.post("/flag")
 def flag_for_outreach(
     request: FlagForOutreachRequest,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    user_id: str = Depends(require_user_id),
 ):
     """Flag a user for care outreach
 
     Detection is not condemnation. It's an invitation to care.
+    Only registered care volunteers may flag.
     """
+    _require_registered_volunteer(service, user_id)
+
     try:
         reason = DetectionReason(request.reason)
     except ValueError:
@@ -190,9 +243,16 @@ def flag_for_outreach(
 
 @router.get("/assignments/active")
 def get_active_assignments(
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    user_id: str = Depends(require_user_id),
 ):
-    """Get all active outreach assignments"""
+    """Get all active outreach assignments
+
+    Sensitive: reveals who is receiving care outreach.
+    Only registered care volunteers may see the caseload.
+    """
+    _require_registered_volunteer(service, user_id)
+
     assignments = service.outreach_repo.get_active_assignments()
 
     return {
@@ -214,9 +274,16 @@ def get_active_assignments(
 @router.get("/assignments/{user_id}")
 def get_assignment_for_user(
     user_id: str,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    caller_id: str = Depends(require_user_id),
 ):
-    """Get outreach assignment for a user"""
+    """Get outreach assignment for a user
+
+    Sensitive: this reveals that a person is receiving care outreach.
+    Only the person themselves and registered care volunteers may see it.
+    """
+    _require_self_or_volunteer(service, user_id, caller_id)
+
     assignment = service.outreach_repo.get_assignment_for_user(user_id)
 
     if not assignment:
@@ -239,15 +306,27 @@ def get_assignment_for_user(
 @router.post("/notes")
 def add_outreach_note(
     request: AddNoteRequest,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    user_id: str = Depends(require_user_id),
 ):
     """Add a note to an outreach assignment
 
     Private notes for continuity. Not shared with the flagged person.
+    Only the volunteer holding the assignment may write notes on it.
     """
+    _require_registered_volunteer(service, user_id)
+
+    if request.volunteer_id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="A note must be written by the volunteer themselves"
+        )
+
+    _require_assignment_holder(service, request.assignment_id, user_id)
+
     note = service.add_outreach_note(
         assignment_id=request.assignment_id,
-        volunteer_id=request.volunteer_id,
+        volunteer_id=user_id,
         note_text=request.note,
         needs_identified=request.needs_identified,
         resources_connected=request.resources_connected,
@@ -268,12 +347,16 @@ def add_outreach_note(
 @router.post("/convert")
 def mark_converted(
     request: MarkConvertedRequest,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    user_id: str = Depends(require_user_id),
 ):
     """Mark someone as having converted / come around
 
     They were flagged. Now they're a builder.
+    Only the volunteer holding the assignment may record it.
     """
+    _require_assignment_holder(service, request.assignment_id, user_id)
+
     service.mark_converted(
         assignment_id=request.assignment_id,
         conversion_story=request.conversion_story,
@@ -288,12 +371,16 @@ def mark_converted(
 @router.post("/chose-to-leave")
 def mark_chose_to_leave(
     assignment_id: str,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    user_id: str = Depends(require_user_id),
 ):
     """Mark someone as having chosen to leave
 
     They left on their own terms. Door is always open.
+    Only the volunteer holding the assignment may record it.
     """
+    _require_assignment_holder(service, assignment_id, user_id)
+
     service.mark_chose_to_leave(assignment_id)
 
     return {
@@ -305,15 +392,32 @@ def mark_chose_to_leave(
 @router.post("/assess")
 def assess_needs(
     request: AssessNeedsRequest,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    user_id: str = Depends(require_user_id),
 ):
     """Assess needs and connect to resources
 
     Figure out what they need and connect them WITHOUT requiring "good behavior"
+    Only the volunteer holding the person's active case may assess them.
     """
+    _require_registered_volunteer(service, user_id)
+
+    if request.volunteer_id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="An assessment must be recorded under the assessing volunteer themselves"
+        )
+
+    existing = service.outreach_repo.get_assignment_for_user(request.user_id)
+    if existing and existing.is_active and existing.outreach_volunteer_id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You may only assess needs on assignments you hold"
+        )
+
     assessment = service.assess_and_provide(
         user_id=request.user_id,
-        volunteer_id=request.volunteer_id,
+        volunteer_id=user_id,
         housing_insecure=request.housing_insecure,
         food_insecure=request.food_insecure,
         employment_unstable=request.employment_unstable,
@@ -341,12 +445,17 @@ def assess_needs(
 @router.get("/access/{user_id}")
 def get_access_level(
     user_id: str,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    caller_id: str = Depends(require_user_id),
 ):
     """Get access level for a user
 
     Access based on trust, but never zero.
+    Reveals whether someone is receiving care, so only the person
+    themselves or registered care volunteers may look it up.
     """
+    _require_self_or_volunteer(service, user_id, caller_id)
+
     access_level = service.determine_access_level(user_id)
     permissions = service.get_access_permissions(access_level)
 
@@ -382,14 +491,20 @@ def get_conversion_metrics(
 @router.get("/experiences")
 def get_conversion_experiences(
     user_id: Optional[str] = None,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    caller_id: str = Depends(require_user_id),
 ):
     """Get conversion experiences
 
     Not lectures. Not pamphlets. Experience.
     Let them feel it, not hear about it.
+
+    A suggestion is based on the person's case, so it can only be
+    requested for yourself or, by a registered volunteer, for a
+    person you are caring for.
     """
     if user_id:
+        _require_self_or_volunteer(service, user_id, caller_id)
         suggested = service.suggest_experience(user_id)
         return {
             "suggested_experience": suggested,
@@ -405,7 +520,8 @@ def get_conversion_experiences(
 @router.post("/infiltrator")
 def handle_suspected_infiltrator(
     user_id: str,
-    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
+    service: CareOutreachService = Depends(get_care_service),
+    caller_id: str = Depends(require_user_id),
 ):
     """Handle suspected law enforcement / paid informant
 
@@ -415,7 +531,12 @@ def handle_suspected_infiltrator(
     1. Protect the network (limit access)
     2. Reach out anyway
     3. Message: "We know. We're not angry. If you ever want out, we'll help you."
+
+    This flags the person and limits their access, so only registered
+    care volunteers may trigger it.
     """
+    _require_registered_volunteer(service, caller_id)
+
     assignment = service.handle_suspected_infiltrator(user_id)
 
     return {
