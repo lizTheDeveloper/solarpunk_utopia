@@ -349,7 +349,8 @@ def test_interrupted_lockout_still_expires(client):
 
         assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf)).status_code == 401
         clock.tick(16 * 60)
-        assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf)).status_code == 200
+        fresh = _register(client, "crashed")  # the healed lockout revoked the old session
+        assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf)).status_code == 200
 
 
 def test_healed_lockout_is_a_full_lockout(client):
