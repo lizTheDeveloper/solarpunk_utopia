@@ -31,6 +31,7 @@ class SaturnaliaService:
 
     def __init__(self, db_path: str):
         self.repo = SaturnaliaRepository(db_path)
+        self._rng = random.Random()
 
     # ===== Configuration =====
 
@@ -207,7 +208,7 @@ class SaturnaliaService:
         scope_type: str,
         scope_id: Optional[str] = None,
     ) -> SaturnaliaRoleSwap:
-        """Create a new role swap."""
+        """Create a new role swap and apply it to the scope's memberships."""
         swap = SaturnaliaRoleSwap(
             id=f"saturnalia-swap-{uuid.uuid4()}",
             event_id=event_id,
@@ -220,11 +221,15 @@ class SaturnaliaService:
             swapped_at=datetime.now(UTC),
         )
 
-        return self.repo.create_role_swap(swap)
+        return self.repo.activate_role_swap(swap)
 
     def get_active_swaps_for_event(self, event_id: str) -> List[SaturnaliaRoleSwap]:
         """Get all active role swaps for an event."""
         return self.repo.get_active_swaps_for_event(event_id)
+
+    def get_swaps_for_event(self, event_id: str) -> List[SaturnaliaRoleSwap]:
+        """Get all role swaps for an event, regardless of status."""
+        return self.repo.get_role_swaps_for_event(event_id)
 
     def restore_role_swaps(self, event_id: str) -> None:
         """Restore all role swaps for an event."""
@@ -354,14 +359,43 @@ class SaturnaliaService:
         self.reveal_anonymous_posts(event.id)
 
     def _activate_role_swap_mode(self, event: SaturnaliaEvent) -> None:
-        """Activate role swap mode (placeholder - needs integration with actual roles system)."""
-        # TODO: This would need to:
-        # 1. Query current stewards
-        # 2. Select random new stewards from trusted members
-        # 3. Create role swaps
-        # 4. Update permissions
-        # For now, this is a placeholder
-        pass
+        """Activate role swap mode: temporarily invert steward roles in the cell.
+
+        Each active cell steward hands the steward role to a different active
+        member of the cell for the duration of the event. The inversion is
+        applied to the real cell_memberships roles (the same rows the
+        steward check in app/auth/steward_auth.py reads) and recorded as
+        role swaps so complete_event can restore the original roles.
+
+        Role swaps only apply to cell-scoped configurations. A database
+        without the cells system has no cell roles to swap, so no swaps are
+        created in that case.
+        """
+        config = self.repo.get_config(event.config_id)
+        if config is None or not config.cell_id:
+            return
+        if not self.repo.cell_membership_table_exists():
+            return
+
+        cell_id = config.cell_id
+        stewards = self.repo.get_cell_stewards(cell_id)
+        candidates = self.repo.get_cell_member_candidates(cell_id)
+
+        pool = list(candidates)
+        self._rng.shuffle(pool)
+
+        for steward in stewards:
+            if not pool:
+                break
+            candidate = pool.pop()
+            self.create_role_swap(
+                event_id=event.id,
+                original_user_id=steward,
+                original_role="steward",
+                temporary_user_id=candidate,
+                scope_type="cell",
+                scope_id=cell_id,
+            )
 
     def _activate_anonymous_mode(self, event: SaturnaliaEvent) -> None:
         """Activate anonymous posting mode."""
