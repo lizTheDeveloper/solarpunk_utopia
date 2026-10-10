@@ -1,5 +1,5 @@
 """Web of Trust - Vouch and Trust Score Models"""
-from datetime import datetime
+from datetime import datetime, UTC
 from typing import Optional, List
 from pydantic import BaseModel, Field
 
@@ -70,7 +70,9 @@ class TrustScore(BaseModel):
         default=999
     )
     is_genesis: bool = Field(default=False, description="Whether this user is a genesis node")
-    last_computed: datetime = Field(default_factory=datetime.utcnow)
+    # Timezone-aware by default: the freshness check compares this against
+    # datetime.now(UTC); a naive value would crash the comparison (GAP-118).
+    last_computed: datetime = Field(default_factory=lambda: datetime.now(UTC))
     vouch_count: int = Field(default=0, description="Number of active vouches received")
     revocation_count: int = Field(default=0, description="Number of vouches revoked")
 

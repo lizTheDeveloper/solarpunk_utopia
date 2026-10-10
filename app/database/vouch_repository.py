@@ -402,13 +402,21 @@ class VouchRepository:
         if not row:
             return None
 
+        # Rows written before the UTC-aware revision stored last_computed via
+        # datetime.utcnow() — a naive string (UTC by construction). Treat
+        # naive values as UTC so freshness comparison against
+        # datetime.now(UTC) never raises (GAP-118).
+        last_computed = datetime.fromisoformat(row[5])
+        if last_computed.tzinfo is None:
+            last_computed = last_computed.replace(tzinfo=UTC)
+
         return TrustScore(
             user_id=row[0],
             computed_trust=row[1],
             vouch_chains=json.loads(row[2]) if row[2] else [],
             best_chain_distance=row[3],
             is_genesis=bool(row[4]),
-            last_computed=datetime.fromisoformat(row[5]),
+            last_computed=last_computed,
             vouch_count=row[6],
             revocation_count=row[7],
         )
