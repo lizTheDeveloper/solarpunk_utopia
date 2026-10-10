@@ -365,6 +365,23 @@ CREATE INDEX IF NOT EXISTS idx_commitments_process ON commitments(process_id);
 CREATE INDEX IF NOT EXISTS idx_commitments_plan ON commitments(plan_id);
 
 -- =============================================================================
+-- GOALS
+-- =============================================================================
+-- First-class goals that plans are generated from (e.g. by the
+-- permaculture planner agent).  A plan references the goal it serves
+-- via plans.goal_id; goals with no referencing plan are "unplanned".
+
+CREATE TABLE IF NOT EXISTS goals (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    target_completion TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_goals_target_completion ON goals(target_completion) WHERE target_completion IS NOT NULL;
+
+-- =============================================================================
 -- PLANS
 -- =============================================================================
 
@@ -374,6 +391,7 @@ CREATE TABLE IF NOT EXISTS plans (
     status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'active', 'completed', 'cancelled')),
     description TEXT,
     goal TEXT,
+    goal_id TEXT,  -- references the goal this plan serves (goals.id)
     start_date TEXT,
     end_date TEXT,
     process_ids TEXT,  -- JSON array of Process IDs
@@ -384,12 +402,14 @@ CREATE TABLE IF NOT EXISTS plans (
     updated_at TEXT,
     author TEXT,
     signature TEXT,
-    FOREIGN KEY (location_id) REFERENCES locations(id)
+    FOREIGN KEY (location_id) REFERENCES locations(id),
+    FOREIGN KEY (goal_id) REFERENCES goals(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_plans_status ON plans(status);
 CREATE INDEX IF NOT EXISTS idx_plans_start_date ON plans(start_date) WHERE start_date IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_plans_end_date ON plans(end_date) WHERE end_date IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_plans_goal ON plans(goal_id);
 
 -- =============================================================================
 -- PROTOCOLS

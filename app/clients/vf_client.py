@@ -342,6 +342,56 @@ class VFClient:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    async def get_goals(self) -> List[Dict[str, Any]]:
+        """
+        Get all goals.
+
+        Returns:
+            List of goal dictionaries
+
+        Raises:
+            sqlite3.OperationalError: If the goals table does not exist
+                (pre-migration database).
+        """
+        self.connect()
+        cursor = self.conn.cursor()
+        rows = cursor.execute(
+            "SELECT * FROM goals ORDER BY target_completion, id"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    async def get_unplanned_goals(self) -> List[Dict[str, Any]]:
+        """
+        Get goals that no plan references yet.
+
+        Returns:
+            List of goal dictionaries needing a plan, ordered by
+            target completion date.  A reachable database without a
+            goals table (pre-migration) is honest emptiness: [].
+
+        Raises:
+            sqlite3.OperationalError: If the database cannot be opened
+                or the query fails for another reason.
+        """
+        self.connect()
+        cursor = self.conn.cursor()
+
+        table_check = cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='goals'"
+        ).fetchone()
+        if not table_check:
+            logger.warning("goals table does not exist in VF database; no goals to plan")
+            return []
+
+        rows = cursor.execute("""
+            SELECT g.*
+            FROM goals g
+            LEFT JOIN plans p ON p.goal_id = g.id
+            WHERE p.id IS NULL
+            ORDER BY g.target_completion, g.id
+        """).fetchall()
+        return [dict(row) for row in rows]
+
     async def get_lessons(self, topic: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get educational lessons"""
         self.connect()

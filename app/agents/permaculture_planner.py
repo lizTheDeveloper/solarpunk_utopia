@@ -67,56 +67,45 @@ class PermaculturePlanner(BaseAgent):
 
     async def _get_unplanned_goals(self) -> List[Dict[str, Any]]:
         """
-        Query goals without associated plans.
+        Query goals without associated plans from the VF database.
 
         Returns:
-            List of goals needing planning
+            List of goals needing planning.  A database without a goals
+            table (pre-migration) honestly yields [].
+
+        Raises:
+            sqlite3.Error: If the VF database is unavailable.
         """
-        if not self.vf:
-            return []
+        if self.db_client is None:
+            from ..clients.vf_client import VFClient
+            self.db_client = VFClient()
 
-        try:
-            # Try to query goals table if it exists
-            # NOTE: goals table doesn't exist yet in VF schema
-            # When it's added, this will automatically start working
-            self.vf.connect()
-            cursor = self.vf.conn.cursor()
+        rows = await self.db_client.get_unplanned_goals()
 
-            # Check if goals table exists
-            table_check = cursor.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='goals'"
-            ).fetchone()
+        results = []
+        for row in rows:
+            target_completion = row.get("target_completion")
+            try:
+                target = (
+                    datetime.fromisoformat(target_completion)
+                    if target_completion else None
+                )
+            except (ValueError, TypeError):
+                logger.warning(
+                    f"Unparseable target_completion on goal {row.get('id')}: {target_completion!r}"
+                )
+                target = None
 
-            if not table_check:
-                # Goals table doesn't exist yet
-                return []
+            results.append({
+                "id": row["id"],
+                "name": row.get("name") or "Unnamed Goal",
+                "description": row.get("description") or "",
+                "target_completion": target,
+                "constraints": [],  # Would need to parse from JSON field if exists
+                "bundle_id": f"bundle:goal-{row['id']}",
+            })
 
-            # Query goals without associated plans
-            rows = cursor.execute("""
-                SELECT g.*
-                FROM goals g
-                LEFT JOIN plans p ON p.goal_id = g.id
-                WHERE p.id IS NULL
-                ORDER BY g.target_completion
-            """).fetchall()
-
-            results = []
-            for row in rows:
-                row_dict = dict(row)
-                results.append({
-                    "id": row_dict["id"],
-                    "name": row_dict.get("name", "Unnamed Goal"),
-                    "description": row_dict.get("description", ""),
-                    "target_completion": datetime.fromisoformat(row_dict["target_completion"]) if row_dict.get("target_completion") else None,
-                    "constraints": [],  # Would need to parse from JSON field if exists
-                    "bundle_id": f"bundle:goal-{row_dict['id']}",
-                })
-
-            return results
-
-        except Exception as e:
-            logger.warning(f"Could not query goals table (may not exist yet): {e}")
-            return []
+        return results
 
     async def _generate_seasonal_plan(self, goal: Dict[str, Any]) -> Optional[Proposal]:
         """
