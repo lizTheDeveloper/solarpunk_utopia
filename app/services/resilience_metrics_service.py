@@ -881,24 +881,159 @@ class ResilienceMetricsService:
 
         return critical
 
+    def _get_user_cells(self, conn: sqlite3.Connection) -> Dict[str, List[str]]:
+        """Map each user to the list of cells they are an active member of."""
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT user_id, cell_id FROM cell_memberships
+            WHERE is_active = 1
+        """)
+        user_to_cells: Dict[str, List[str]] = defaultdict(list)
+        for user_id, cell_id in cursor.fetchall():
+            user_to_cells[user_id].append(cell_id)
+        for cell_list in user_to_cells.values():
+            cell_list.sort()
+        return dict(user_to_cells)
+
+    def _get_inter_cell_edges(
+        self,
+        conn: sqlite3.Connection,
+        vouch_conn: sqlite3.Connection
+    ) -> Tuple[set, Dict[Tuple[str, str], int]]:
+        """Build the inter-cell graph from non-revoked cross-cell vouches.
+
+        Returns (all_cell_ids, edge_counts) where edge_counts maps
+        (cell_a, cell_b) sorted pairs to the number of cross-cell vouches.
+        A vouch between members who share no cell contributes nothing.
+        """
+        user_to_cells = self._get_user_cells(conn)
+
+        cell_cursor = conn.cursor()
+        cell_cursor.execute("SELECT id FROM cells")
+        all_cells = {row[0] for row in cell_cursor.fetchall()}
+
+        edge_counts: Dict[Tuple[str, str], int] = defaultdict(int)
+        vouch_cursor = vouch_conn.cursor()
+        vouch_cursor.execute(
+            "SELECT voucher_id, vouchee_id FROM vouches WHERE revoked = 0"
+        )
+        for voucher_id, vouchee_id in vouch_cursor.fetchall():
+            voucher_cells = user_to_cells.get(voucher_id, [])
+            vouchee_cells = user_to_cells.get(vouchee_id, [])
+            for cell_a in voucher_cells:
+                for cell_b in vouchee_cells:
+                    if cell_a == cell_b:
+                        continue
+                    edge_counts[tuple(sorted((cell_a, cell_b)))] += 1
+
+        return all_cells, dict(edge_counts)
+
+    @staticmethod
+    def _find_bridges(
+        cells: set,
+        edges: Dict[Tuple[str, str], int]
+    ) -> set:
+        """Find bridge edges (Tarjan) in the undirected cell graph.
+
+        An edge whose removal increases the number of connected components.
+        Operates on the simple graph (edge multiplicity ignored): a pair of
+        cells connected by two vouches still has one graph edge.
+        """
+        adjacency: Dict[str, List[str]] = {cell: [] for cell in cells}
+        for cell_a, cell_b in edges:
+            adjacency[cell_a].append(cell_b)
+            adjacency[cell_b].append(cell_a)
+
+        discovery: Dict[str, int] = {}
+        low: Dict[str, int] = {}
+        bridges: set = set()
+        timer = 0
+
+        def dfs(node: str, parent: Optional[str]) -> None:
+            nonlocal timer
+            discovery[node] = low[node] = timer
+            timer += 1
+            for neighbor in adjacency[node]:
+                if neighbor == parent:
+                    continue
+                if neighbor not in discovery:
+                    dfs(neighbor, node)
+                    low[node] = min(low[node], low[neighbor])
+                    if low[neighbor] > discovery[node]:
+                        bridges.add(tuple(sorted((node, neighbor))))
+                else:
+                    low[node] = min(low[node], discovery[neighbor])
+
+        for cell in sorted(cells):
+            if cell not in discovery:
+                dfs(cell, None)
+
+        return bridges
+
     async def _find_critical_edges(
         self,
         conn: sqlite3.Connection,
         vouch_conn: sqlite3.Connection
     ) -> List[Dict]:
-        """Find edges that if removed would isolate cells."""
-        # TODO: Implement graph analysis to find bridges
-        # For now, return empty
-        return []
+        """Find edges that if removed would isolate cells.
+
+        A critical edge is the single vouch linking two cells where that
+        link is a bridge in the inter-cell graph: losing it disconnects
+        part of the network.
+        """
+        all_cells, edge_counts = self._get_inter_cell_edges(conn, vouch_conn)
+        if not edge_counts:
+            return []
+
+        bridges = self._find_bridges(all_cells, edge_counts)
+
+        critical = []
+        for cell_a, cell_b in sorted(bridges):
+            connection_count = edge_counts.get((cell_a, cell_b), 1)
+            if connection_count > 1:
+                # Redundant links exist between these cells
+                continue
+            critical.append({
+                "from_cell": cell_a,
+                "to_cell": cell_b,
+                "connection_count": connection_count,
+                "risk": "Only one connection between these cells; "
+                        "if it breaks, part of the network is isolated"
+            })
+
+        return critical
 
     async def _find_isolated_cells(
         self,
         conn: sqlite3.Connection,
         vouch_conn: sqlite3.Connection
     ) -> List[str]:
-        """Find cells with weak external connections."""
-        # TODO: Implement
-        return []
+        """Find cells with weak external connections.
+
+        A cell is isolated when it has active members but zero cross-cell
+        vouches to any other cell.
+        """
+        all_cells, edge_counts = self._get_inter_cell_edges(conn, vouch_conn)
+        if not all_cells:
+            return []
+
+        connected = {
+            cell
+            for pair in edge_counts
+            for cell in pair
+        }
+
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT DISTINCT cell_id FROM cell_memberships
+            WHERE is_active = 1
+        """)
+        cells_with_members = {row[0] for row in cursor.fetchall()}
+
+        return sorted(
+            cell for cell in all_cells
+            if cell in cells_with_members and cell not in connected
+        )
 
     async def _generate_redundancy_recommendations(
         self,
