@@ -329,7 +329,7 @@ async def delete_listing(
         from ...services.web_of_trust_service import WebOfTrustService
         from ...database.vouch_repository import VouchRepository
 
-        vouch_repo = VouchRepository(db_path="data/solarpunk.db")
+        vouch_repo = VouchRepository("data/solarpunk.db")
         trust_service = WebOfTrustService(vouch_repo)
         trust_score = trust_service.compute_trust_score(current_user.id)
         is_steward = trust_score.computed_trust >= 0.9

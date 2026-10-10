@@ -7,7 +7,6 @@ import os
 # Set up env before imports
 os.environ['DTN_OUTBOX_PATH'] = '/tmp/dtn-test-outbox'
 
-sys.path.insert(0, 'valueflows_node')
 
 from valueflows_node.app.services.vf_bundle_publisher import VFBundlePublisher
 from valueflows_node.app.models.vf.listing import Listing, ListingType

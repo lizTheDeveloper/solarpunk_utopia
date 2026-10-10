@@ -11,6 +11,12 @@ Tests fix-api-endpoints proposal implementation:
 import pytest
 from unittest.mock import Mock, patch
 from datetime import datetime
+from fastapi import HTTPException
+
+
+def _user(uid):
+    from valueflows_node.app.auth.models import User
+    return User(id=uid, name=uid, created_at=datetime.now())
 
 
 class TestMatchAcceptReject:
@@ -58,9 +64,14 @@ class TestMatchAcceptReject:
                 with patch('valueflows_node.app.api.vf.matches.VFBundlePublisher') as mock_publisher:
                     mock_publisher.return_value.publish_vf_object.return_value = {"bundleId": "bundle:1"}
 
-                    result = await accept_match("match:test")
+                    # Gift-economy consent: one side accepting is not enough
+                    result = await accept_match("match:test", current_user=_user("agent:2"))
+                    assert result["status"] == "pending_other_approval"
+                    assert result["fully_approved"] is False
 
+                    result = await accept_match("match:test", current_user=_user("agent:1"))
                     assert result["status"] == "accepted"
+                    assert result["fully_approved"] is True
                     assert mock_repo.update.called
 
     @pytest.mark.asyncio
@@ -93,7 +104,7 @@ class TestMatchAcceptReject:
                 with patch('valueflows_node.app.api.vf.matches.VFBundlePublisher') as mock_publisher:
                     mock_publisher.return_value.publish_vf_object.return_value = {"bundleId": "bundle:1"}
 
-                    result = await reject_match("match:test", "not interested")
+                    result = await reject_match("match:test", current_user=_user("agent:1"), reason="not interested")
 
                     assert result["status"] == "rejected"
                     assert result["reason"] == "not interested"
@@ -173,15 +184,6 @@ class TestCommitmentsEndpoint:
 class TestListingDeletion:
     """Tests for GAP-71: Listing deletion ownership verification"""
 
-    def test_listing_delete_has_ownership_todo(self):
-        """Verify delete endpoint has GAP-71 TODO for ownership check"""
-        from valueflows_node.app.api.vf.listings import delete_listing
-        import inspect
-
-        source = inspect.getsource(delete_listing)
-        assert "GAP-71" in source, "Delete endpoint should document GAP-71 ownership check"
-        assert "TODO" in source, "Delete endpoint should have TODO for ownership verification"
-
     @pytest.mark.asyncio
     async def test_listing_delete_works(self):
         """Verify delete endpoint exists and executes"""
@@ -206,10 +208,58 @@ class TestListingDeletion:
                 mock_repo.find_by_id.return_value = test_listing
                 mock_repo.delete.return_value = True
 
-                result = await delete_listing("listing:1")
+                result = await delete_listing("listing:1", current_user=_user("agent:1"))
 
                 assert result is None  # 204 No Content
                 assert mock_repo.delete.called
+
+
+class TestAuthorizationIsEnforced:
+    """Non-participants / non-owners must be refused (GAP-65, GAP-71)."""
+
+    def _match(self):
+        from valueflows_node.app.models.vf.match import Match, MatchStatus
+        return Match(id="match:test", offer_id="offer:1", need_id="need:1",
+                     provider_id="agent:1", receiver_id="agent:2",
+                     status=MatchStatus.SUGGESTED, created_at=datetime.now())
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("endpoint", ["accept_match", "reject_match"])
+    async def test_stranger_cannot_act_on_match(self, endpoint):
+        from valueflows_node.app.api.vf import matches
+        with patch.object(matches, "get_database"), \
+             patch.object(matches, "MatchRepository") as repo_cls:
+            repo_cls.return_value.find_by_id.return_value = self._match()
+            with pytest.raises(HTTPException) as exc:
+                await getattr(matches, endpoint)("match:test", current_user=_user("agent:stranger"))
+            assert exc.value.status_code == 403
+            assert not repo_cls.return_value.update.called
+
+    @pytest.mark.asyncio
+    async def test_non_owner_non_steward_cannot_delete_listing(self):
+        from valueflows_node.app.api.vf import listings
+        from valueflows_node.app.models.vf.listing import Listing, ListingType
+        listing = Listing(id="listing:1", agent_id="agent:1",
+                          listing_type=ListingType.OFFER, resource_spec_id="spec:1")
+        low_trust = Mock(computed_trust=0.1)
+        with patch.object(listings, "get_database"), \
+             patch.object(listings, "ListingRepository") as repo_cls, \
+             patch("valueflows_node.app.services.web_of_trust_service.WebOfTrustService.compute_trust_score",
+                   return_value=low_trust):
+            repo_cls.return_value.find_by_id.return_value = listing
+            with pytest.raises(HTTPException) as exc:
+                await listings.delete_listing("listing:1", current_user=_user("agent:stranger"))
+            assert exc.value.status_code == 403
+            assert not repo_cls.return_value.delete.called
+
+    def test_auth_dependency_has_no_default_user(self):
+        """current_user must come from require_auth, never default to None (auth bypass)."""
+        import inspect
+        from valueflows_node.app.api.vf import matches, listings
+        for fn in (matches.accept_match, matches.reject_match, listings.delete_listing):
+            param = inspect.signature(fn).parameters["current_user"]
+            assert param.default is not None and param.default is not inspect.Parameter.empty
+            assert getattr(param.default, "dependency", None) is not None, f"{fn.__name__} must depend on require_auth"
 
 
 class TestProposalRejection:

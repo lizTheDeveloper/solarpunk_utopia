@@ -73,7 +73,7 @@ def get_sanctuary_service() -> SanctuaryService:
 
 def get_vouch_repo():
     """Get VouchRepository instance."""
-    return VouchRepository(db_path="data/solarpunk.db")
+    return VouchRepository("data/solarpunk.db")
 
 
 def get_trust_service(repo: VouchRepository = Depends(get_vouch_repo)):

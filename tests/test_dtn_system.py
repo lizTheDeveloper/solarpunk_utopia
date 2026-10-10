@@ -15,8 +15,6 @@ import asyncio
 import sys
 from datetime import datetime, timedelta
 
-# Add app to path
-sys.path.insert(0, '/Users/annhoward/src/solarpunk_utopia')
 
 from app.models import Bundle, BundleCreate, Priority, Audience, Topic, QueueName
 from app.services import CryptoService, BundleService, TTLService, CacheService, ForwardingService

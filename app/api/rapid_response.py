@@ -97,7 +97,7 @@ def get_rapid_response_service() -> RapidResponseService:
 
 def get_trust_service() -> WebOfTrustService:
     """Get web of trust service instance."""
-    vouch_repo = VouchRepository(db_path="data/solarpunk.db")
+    vouch_repo = VouchRepository("data/solarpunk.db")
     return WebOfTrustService(vouch_repo=vouch_repo)
 
 
