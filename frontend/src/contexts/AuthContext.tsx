@@ -54,10 +54,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setToken(storedToken);
           setUser(response.data);
         } catch (error) {
-          // Token invalid or expired, clear storage
-          console.log('Stored session expired, clearing auth');
-          localStorage.removeItem(AUTH_TOKEN_KEY);
-          localStorage.removeItem(AUTH_USER_KEY);
+          const status = (error as { response?: { status?: number } })?.response?.status;
+          if (status === 401) {
+            // Only a 401 means the session is actually expired
+            console.log('Stored session expired, clearing auth');
+            localStorage.removeItem(AUTH_TOKEN_KEY);
+            localStorage.removeItem(AUTH_USER_KEY);
+          } else {
+            // Network error or backend trouble: the session may still be
+            // valid, so keep it rather than logging the person out
+            console.log('Could not verify stored session, keeping it');
+            setToken(storedToken);
+            try {
+              setUser(JSON.parse(storedUser) as User);
+            } catch {
+              setUser(null);
+            }
+          }
         }
       }
 
