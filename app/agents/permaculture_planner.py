@@ -5,6 +5,7 @@ Transforms high-level goals into seasonal plans with processes and dependencies.
 Uses permaculture knowledge (guilds, companion planting, seasonal cycles).
 """
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -154,7 +155,7 @@ class PermaculturePlanner(BaseAgent):
             title=f"Seasonal Plan: {goal['name']}",
             explanation=explanation,
             inputs_used=[
-                goal["bundle_id"],
+                goal.get("bundle_id") or f"bundle:goal-{goal['id']}",
                 f"climate_zone:{self.climate_zone}",
                 "permaculture_knowledge",
                 "seasonal_calendar",
@@ -171,12 +172,155 @@ class PermaculturePlanner(BaseAgent):
         """
         Use LLM to generate plan with permaculture reasoning.
 
+        The LLM response is parsed into the same plan structure the
+        rule-based planner produces.  On any failure — LLM error,
+        unparseable output, invalid shape — it falls back to the
+        rule-based plan so planning never breaks.
+
         Returns:
             Plan data structure
         """
-        # TODO: Implement actual LLM call
-        # For now, fall back to rule-based
-        return await self._rule_based_plan(goal)
+        prompt = self._build_plan_prompt(goal)
+
+        try:
+            response = await self.llm_client.generate(
+                prompt=prompt,
+                system_prompt=(
+                    f"You are {self.agent_name}, an AI agent for a solarpunk commune. "
+                    "You are an expert permaculture designer."
+                ),
+                temperature=0.7,
+                max_tokens=2048,
+            )
+            content = response.content
+        except Exception as e:
+            logger.error(f"LLM plan generation failed, using rule-based plan: {e}")
+            return await self._rule_based_plan(goal)
+
+        if not content:
+            return await self._rule_based_plan(goal)
+
+        try:
+            payload = json.loads(self._extract_json_object(content))
+            return self._normalize_llm_plan(payload, goal)
+        except (ValueError, KeyError, TypeError) as e:
+            # json.JSONDecodeError is a subclass of ValueError
+            logger.warning(f"LLM plan unusable ({e}); falling back to rule-based plan")
+            return await self._rule_based_plan(goal)
+
+    def _build_plan_prompt(self, goal: Dict[str, Any]) -> str:
+        """Build the LLM prompt requesting a plan in the exact structure
+        _normalize_llm_plan expects."""
+        constraints = goal.get("constraints") or []
+        return (
+            "Design a seasonal permaculture plan for the following goal.\n\n"
+            f"Goal id: {goal['id']}\n"
+            f"Goal name: {goal['name']}\n"
+            f"Goal description: {goal.get('description', '')}\n"
+            f"Constraints: {', '.join(str(c) for c in constraints) if constraints else 'none stated'}\n"
+            f"USDA hardiness zone: {self.climate_zone}\n\n"
+            "Respond with ONLY a JSON object (no prose, no code fences) with exactly these keys:\n"
+            '  "goal_id": string (the goal id above),\n'
+            '  "goal_name": string,\n'
+            '  "start_date": string, ISO 8601 datetime,\n'
+            '  "end_date": string, ISO 8601 datetime,\n'
+            '  "duration_weeks": integer,\n'
+            '  "processes": array of objects with keys "name" (string), '
+            '"description" (string), "duration_weeks" (integer), '
+            '"dependencies" (array of process names it depends on), '
+            '"resources_needed" (array of strings), "skills_needed" (array of strings), '
+            '"start_date" (string, ISO 8601 datetime),\n'
+            '  "principles": array of permaculture principles applied (strings),\n'
+            '  "expected_outcomes": array of strings.\n'
+            "The plan must follow the permaculture ethics (earth care, people care, fair share)."
+        )
+
+    @staticmethod
+    def _extract_json_object(content: str) -> str:
+        """Pull the JSON object out of an LLM response, tolerating
+        markdown code fences and surrounding prose.
+
+        Raises:
+            ValueError: If no JSON object can be located.
+        """
+        text = content.strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            if lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip().startswith("```"):
+                lines = lines[:-1]
+            text = "\n".join(lines).strip()
+
+        start = text.find("{")
+        end = text.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            raise ValueError("no JSON object found in LLM response")
+        return text[start : end + 1]
+
+    @staticmethod
+    def _parse_plan_datetime(value: Any) -> datetime:
+        if isinstance(value, datetime):
+            return value
+        return datetime.fromisoformat(str(value))
+
+    def _normalize_llm_plan(
+        self,
+        payload: Any,
+        goal: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """
+        Validate and coerce an LLM plan payload into the plan structure
+        _generate_seasonal_plan consumes.
+
+        Raises:
+            ValueError/KeyError/TypeError: If the payload is not a
+                usable plan (caller falls back to rule-based).
+        """
+        if not isinstance(payload, dict):
+            raise ValueError("LLM plan is not a JSON object")
+
+        raw_processes = payload.get("processes")
+        if not isinstance(raw_processes, list) or not raw_processes:
+            raise ValueError("LLM plan has no processes")
+
+        processes = []
+        for raw in raw_processes:
+            if not isinstance(raw, dict) or not str(raw.get("name", "")).strip():
+                raise ValueError("LLM process entry is missing its name")
+            processes.append({
+                "name": str(raw["name"]),
+                "description": str(raw.get("description", "")),
+                "duration_weeks": int(raw.get("duration_weeks", 1)),
+                "dependencies": [str(d) for d in raw.get("dependencies", [])],
+                "resources_needed": [str(r) for r in raw.get("resources_needed", [])],
+                "skills_needed": [str(s) for s in raw.get("skills_needed", [])],
+                "start_date": (
+                    self._parse_plan_datetime(raw["start_date"])
+                    if raw.get("start_date") is not None else None
+                ),
+            })
+
+        principles = [str(p) for p in payload.get("principles", [])]
+        if not principles:
+            raise ValueError("LLM plan has no permaculture principles")
+
+        plan = {
+            # The authoritative goal id is the one we are planning for,
+            # not whatever the LLM echoes back.
+            "goal_id": goal["id"],
+            "goal_name": str(payload.get("goal_name") or goal["name"]),
+            "start_date": self._parse_plan_datetime(payload["start_date"]),
+            "end_date": self._parse_plan_datetime(payload["end_date"]),
+            "duration_weeks": int(payload["duration_weeks"]),
+            "processes": processes,
+            "principles": principles,
+            "expected_outcomes": [str(o) for o in payload.get("expected_outcomes", [])],
+        }
+
+        if plan["start_date"] >= plan["end_date"]:
+            raise ValueError("LLM plan end_date is not after start_date")
+        return plan
 
     async def _rule_based_plan(self, goal: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
