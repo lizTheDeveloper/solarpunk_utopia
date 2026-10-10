@@ -56,7 +56,7 @@ async def client(fork_env):
 
 
 async def _register(client, name: str):
-    r = await client.post("/auth/register", json={"name": name})
+    r = await client.post("/auth/register", json={"name": name, "password": "correct horse battery staple"})
     assert r.status_code == 200, r.text
     body = r.json()
     return body["user"]["id"], body["token"]

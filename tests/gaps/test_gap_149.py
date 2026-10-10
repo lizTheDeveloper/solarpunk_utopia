@@ -58,7 +58,7 @@ async def client(sec_env):
 
 
 async def _register(client, name: str):
-    r = await client.post("/auth/register", json={"name": name})
+    r = await client.post("/auth/register", json={"name": name, "password": "correct horse battery staple"})
     assert r.status_code == 200, r.text
     body = r.json()
     return body["user"]["id"], {"Authorization": f"Bearer {body['token']}"}
@@ -143,3 +143,25 @@ async def test_backup_requires_auth(client):
         json={"seed_phrase": "any phrase", "password": PASSWORD},
     )
     assert r.status_code == 401
+
+
+def test_panic_wipe_deletes_the_encrypted_seed_backup(tmp_path):
+    """After a duress wipe nothing crackable into the root key may remain on the device."""
+    import sqlite3
+    from app.services.panic_service import PanicService
+    from mnemonic import Mnemonic
+    svc = PanicService(db_path=str(tmp_path / "panic.db"))
+    phrase = Mnemonic("english").generate(128)
+    svc.backup_seed_phrase("u-wipe", phrase, "a strong backup passphrase")
+    assert svc.has_seed_phrase_backup("u-wipe")
+    svc._secure_wipe("u-wipe", "test")
+    assert not svc.has_seed_phrase_backup("u-wipe")
+
+
+def test_seed_backup_password_must_meet_the_password_policy(tmp_path):
+    import pytest
+    from app.services.panic_service import PanicService
+    from mnemonic import Mnemonic
+    svc = PanicService(db_path=str(tmp_path / "panic.db"))
+    with pytest.raises(ValueError):
+        svc.backup_seed_phrase("u-weak", Mnemonic("english").generate(128), "1234")
