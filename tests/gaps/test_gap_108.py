@@ -350,3 +350,20 @@ def test_interrupted_lockout_still_expires(client):
         assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf)).status_code == 401
         clock.tick(16 * 60)
         assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf)).status_code == 200
+
+
+def test_healed_lockout_is_a_full_lockout(client):
+    """The repair path must revoke sessions and escalate, not just set a short timer."""
+    import os, sqlite3
+    csrf = _csrf(client)
+    tok = _register(client, "healfull")
+    client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(tok, csrf))
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    conn.execute("UPDATE users SET pin_failed_attempts = 5, pin_locked_until = NULL, pin_lockouts = 2 WHERE name = 'healfull'")
+    conn.commit()
+
+    client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf))
+    assert client.get("/auth/me", headers=_headers(tok, csrf)).status_code == 401, "sessions must be revoked"
+    lockouts, until = conn.execute("SELECT pin_lockouts, pin_locked_until FROM users WHERE name='healfull'").fetchone()
+    conn.close()
+    assert lockouts == 3 and until is not None, "healed lockout must escalate (3rd lockout = 1h)"

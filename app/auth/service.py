@@ -255,15 +255,10 @@ class AuthService:
         reserved = await cursor.fetchone()
         await db.commit()
         if reserved is None:
-            # No attempt slot left. Normally pin_locked_until is set, but if
-            # an earlier request died between using the last slot and
-            # writing the lock, heal it now so the lock still expires.
-            await db.execute(
-                "UPDATE users SET pin_locked_until = ? "
-                "WHERE id = ? AND pin_locked_until IS NULL AND pin_failed_attempts >= ?",
-                ((now + self.PIN_LOCKOUT).isoformat(), user_id, self.MAX_PIN_ATTEMPTS),
-            )
-            await db.commit()
+            # No attempt slot left. Normally the lock is already written, but
+            # if an earlier request died part-way through _apply_pin_lockout,
+            # finish it now (sessions revoked, escalated expiry).
+            await self._apply_pin_lockout(user_id, now)
             return False  # locked
 
         if verify_stored_pin(pin_hash, pin):
@@ -276,19 +271,33 @@ class AuthService:
             return True
 
         if reserved[0] >= self.MAX_PIN_ATTEMPTS:
-            cursor = await db.execute(
-                "UPDATE users SET pin_lockouts = pin_lockouts + 1 WHERE id = ? "
-                "RETURNING pin_lockouts",
-                (user_id,),
-            )
-            lockouts = (await cursor.fetchone())[0]
-            await db.execute(
-                "UPDATE users SET pin_locked_until = ? WHERE id = ?",
-                ((now + self._lockout_duration(lockouts)).isoformat(), user_id),
-            )
-            await db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
-            await db.commit()
+            await self._apply_pin_lockout(user_id, now)
         return False
+
+    async def _apply_pin_lockout(self, user_id: str, now: datetime) -> None:
+        """Lock the PIN after the last attempt slot is used.
+
+        Order matters for crash safety: sessions are revoked first, then a
+        single guarded UPDATE escalates the lockout count and writes the
+        expiry. A crash between the two leaves attempts exhausted with no
+        expiry, which verify_pin detects and repairs by calling this again;
+        the `pin_locked_until IS NULL` guard stops a lockout being counted
+        twice.
+        """
+        db = await get_db()
+        await db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        await db.commit()
+        cursor = await db.execute(
+            "SELECT pin_lockouts FROM users WHERE id = ?", (user_id,)
+        )
+        lockouts = ((await cursor.fetchone()) or (0,))[0] + 1
+        await db.execute(
+            "UPDATE users SET pin_lockouts = ?, pin_locked_until = ? "
+            "WHERE id = ? AND pin_locked_until IS NULL AND pin_failed_attempts >= ?",
+            (lockouts, (now + self._lockout_duration(lockouts)).isoformat(),
+             user_id, self.MAX_PIN_ATTEMPTS),
+        )
+        await db.commit()
 
     async def reset_pin_lockout(self, user_id: str) -> None:
         """Called after a full (password) login: the person proved who they are again."""
