@@ -167,3 +167,57 @@ def test_password_longer_than_bcrypt_reads_is_refused_not_truncated(client):
 def test_oversized_inputs_are_rejected_cheaply(client):
     assert client.post("/auth/login", json={"name": "a", "password": "p" * 100_000}).status_code == 422
     assert client.post("/auth/register", json={"name": "n" * 1000, "password": TEST_PASSWORD}).status_code == 422
+
+
+@pytest.mark.parametrize("variant", ["ＡＬＩＣＥ", "Ａlice", "alice ", "alice ", "ALİCE".replace("İ", "I"), "a  lice".replace("  ", "")])
+def test_unicode_look_alikes_share_one_name_key(client, variant):
+    """One canonical key (NFKC + casefold + Unicode whitespace) decides uniqueness everywhere."""
+    register_user(client, "alice")
+    r = client.post("/auth/register", json={"name": variant, "password": "another passphrase"})
+    assert r.status_code == 409, repr(variant)
+
+
+def test_legacy_names_are_backfilled_and_ambiguous_ones_are_not(tmp_path):
+    import asyncio, aiosqlite
+    from app.auth.service import backfill_name_keys
+    db_path = str(tmp_path / "legacy.db")
+    init_test_db(db_path)
+    conn = sqlite3.connect(db_path)
+    for uid, name in (("u1", "Rosa"), ("u2", "Bea"), ("u3", "bea ")):
+        conn.execute("INSERT INTO users (id, name, created_at, settings) VALUES (?, ?, '2026-01-01', '{}')", (uid, name))
+    conn.commit(); conn.close()
+
+    async def run():
+        async with aiosqlite.connect(db_path) as db:
+            await backfill_name_keys(db)
+    asyncio.run(run())
+    conn = sqlite3.connect(db_path)
+    keys = dict(conn.execute("SELECT id, name_key FROM users WHERE id IN ('u1','u2','u3')").fetchall())
+    conn.close()
+    assert keys["u1"] == "rosa"
+    assert keys["u2"] is None and keys["u3"] is None, "two legacy accounts share 'bea': neither may own the name"
+
+
+def test_nobody_can_register_a_legacy_persons_name(client):
+    """Legacy accounts without a name_key (ambiguous or not yet backfilled) still own their name."""
+    register_user(client, "seed3")
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    for uid, name in (("user:l1", "Bea"), ("user:l2", "bea ")):
+        conn.execute("INSERT INTO users (id, name, created_at, settings) VALUES (?, ?, '2026-01-01', '{}')", (uid, name))
+    conn.commit(); conn.close()
+    assert client.post("/auth/register", json={"name": "BEA", "password": "attacker passphrase"}).status_code == 409
+
+
+def test_setting_a_password_does_not_resolve_an_ambiguous_name(client):
+    """Two legacy 'dana' accounts: whichever sets a password first must NOT become 'the' dana."""
+    register_user(client, "seed4")
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    for uid, tok in (("user:d1", "tok-d1"), ("user:d2", "tok-d2")):
+        conn.execute("INSERT INTO users (id, name, created_at, settings) VALUES (?, 'dana', '2026-01-01', '{}')", (uid,))
+        conn.execute("INSERT INTO sessions (id, user_id, token, expires_at, created_at) VALUES (?, ?, ?, '2099-01-01T00:00:00+00:00', '2026-01-01')", (tok, uid, tok))
+    conn.commit(); conn.close()
+    csrf = client.post("/auth/csrf-token").json()["csrf_token"]
+    r = client.post("/auth/set-password", json={"new_password": "first claimant phrase"},
+                    headers={"Authorization": "Bearer tok-d2", "X-CSRF-Token": csrf})
+    assert r.status_code == 200
+    assert _login(client, "dana", "first claimant phrase").status_code == 401, "ambiguous name must stay unresolved"

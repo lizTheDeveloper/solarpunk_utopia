@@ -52,7 +52,7 @@ def client(tmp_path, monkeypatch):
     conn.executescript(USERS_SCHEMA)
     conn.executescript(SESSIONS_SCHEMA)
     # Apply the real GAP-108 migration that adds pin_hash to users
-    for name in ("018_add_user_pin.sql", "019_add_user_password.sql"):
+    for name in ("018_add_user_pin.sql", "019_add_user_password.sql", "020_add_user_name_key.sql"):
         conn.executescript((MIGRATIONS_DIR / name).read_text())
     conn.commit()
     conn.close()
