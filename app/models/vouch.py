@@ -109,6 +109,32 @@ MAX_VOUCHES_PER_MONTH = 5  # GAP-103: Monthly vouch limit
 MIN_KNOWN_HOURS = 24  # GAP-104: Must know person for 24 hours before vouching
 VOUCH_COOLOFF_HOURS = 48  # GAP-105: 48h grace period for no-consequence revocation
 
+# GAP-106: Adding a new genesis node to an existing network requires valid
+# Ed25519 signatures from at least this many distinct existing genesis nodes
+# over the canonical addition payload (3-of-7 genesis quorum).
+GENESIS_MULTISIG_THRESHOLD = 3
+
+
+class GenesisNodeSignature(BaseModel):
+    """One co-signature for a genesis node addition (GAP-106)."""
+    signer_id: str = Field(description="User ID of the existing genesis node signing")
+    public_key: str = Field(description="PEM-encoded Ed25519 public key of the signer")
+    signature: str = Field(
+        description="Base64-encoded Ed25519 signature over the canonical addition payload"
+    )
+
+
+class GenesisAddRequest(BaseModel):
+    """Request body for POST /vouch/genesis/add/{user_id} (GAP-106)."""
+    notes: str = ""
+    signatures: List[GenesisNodeSignature] = Field(
+        default_factory=list,
+        description=(
+            f"Co-signatures from existing genesis nodes; at least "
+            f"{GENESIS_MULTISIG_THRESHOLD} distinct valid ones are required"
+        ),
+    )
+
 # Genesis node IDs (bootstrapped on initial deployment)
 GENESIS_NODES = [
     # These will be configured via environment or initial setup

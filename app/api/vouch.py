@@ -8,7 +8,9 @@ from app.models.vouch import (
     VouchRequest,
     RevocationRequest,
     TrustScore,
+    GenesisAddRequest,
     TRUST_THRESHOLDS,
+    GENESIS_MULTISIG_THRESHOLD,
 )
 from app.database.vouch_repository import VouchRepository
 from app.services.web_of_trust_service import WebOfTrustService
@@ -242,10 +244,10 @@ async def get_trust_thresholds():
     }
 
 
-@router.post("/genesis/add/{user_id}", summary="Add a genesis node (admin only)")
+@router.post("/genesis/add/{user_id}", summary="Add a genesis node (multi-sig)")
 async def add_genesis_node(
     user_id: str,
-    notes: str = "",
+    request: GenesisAddRequest,
     current_user: User = Depends(require_auth),
     repo: VouchRepository = Depends(get_vouch_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
@@ -253,13 +255,16 @@ async def add_genesis_node(
     """
     Add a user as a genesis node (trust seed).
 
-    This is a privileged operation for initial network bootstrap.
-    In production, this should require multi-sig or steward consensus.
+    GAP-106: when the network already has genesis nodes, the addition
+    requires Ed25519 signatures from at least GENESIS_MULTISIG_THRESHOLD
+    distinct existing genesis nodes over the canonical addition payload.
+    The caller must also be an existing genesis node.
 
-    For MVP, requires the caller to already be a genesis node or the first user.
+    Only the very first genesis node (empty network) is added without
+    co-signatures, which is the bootstrap path for a new network.
     """
-    # Check if caller is genesis node (or if no genesis nodes exist yet)
     genesis_nodes = repo.get_genesis_nodes()
+    co_signers: List[str] = []
 
     if genesis_nodes:
         # Existing genesis nodes - verify caller is one
@@ -269,11 +274,25 @@ async def add_genesis_node(
                 detail="Only existing genesis nodes can add new genesis nodes"
             )
 
+        # GAP-106: enforce threshold multi-sig
+        valid_count, co_signers = trust_service.verify_genesis_add_signatures(
+            user_id, request.signatures
+        )
+        if valid_count < GENESIS_MULTISIG_THRESHOLD:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Genesis addition requires {GENESIS_MULTISIG_THRESHOLD} valid signatures "
+                    f"from distinct existing genesis nodes (got {valid_count})"
+                ),
+            )
+
     # Add the genesis node
+    added_by = current_user.id if not genesis_nodes else ",".join(co_signers)
     success = repo.add_genesis_node(
         user_id=user_id,
-        added_by=current_user.id,
-        notes=notes,
+        added_by=added_by,
+        notes=request.notes,
     )
 
     if not success:
@@ -286,6 +305,7 @@ async def add_genesis_node(
         "success": True,
         "user_id": user_id,
         "trust_score": trust_score.computed_trust,
+        "co_signers": co_signers,
         "message": f"Added {user_id} as genesis node"
     }
 
