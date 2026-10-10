@@ -7,11 +7,13 @@ somebody else's whim or to someone else's ignorance."
 Respecting silence IS respecting voice.
 """
 
+import os
 import uuid
 from typing import Dict, List, Optional
 from datetime import datetime, timedelta
 
 from app.database.governance_repository import GovernanceRepository
+from app.database.db import DB_PATH
 from app.models.governance import (
     VoteSession,
     VoteOutreach,
@@ -45,9 +47,8 @@ class GovernanceService:
         Returns:
             Created vote session
         """
-        # Get current cell members as eligible voters
-        # TODO: This should query the cells/members system
-        # For now, we'll require eligible_voters to be passed in or use a default
+        # Eligible voters are the cell's active members, read from the
+        # same database the cells API writes memberships to.
         eligible_voters = await self._get_cell_members(cell_id)
 
         session = VoteSession(
@@ -241,7 +242,16 @@ class GovernanceService:
 
 
 # Dependency injection helper
-def get_governance_service(db_path: str = "app/data/commune.db") -> GovernanceService:
-    """Get governance service instance"""
-    repo = GovernanceRepository(db_path)
-    return GovernanceService(repo)
+def build_governance_service(db_path: Optional[str] = None) -> GovernanceService:
+    """Build a governance service on the app database (DB_PATH env var, else
+    the app's standard data file) — the one the cells API writes
+    cell_memberships into, so eligible voters are real cell members."""
+    if db_path is None:
+        db_path = os.environ.get("DB_PATH") or str(DB_PATH)
+    return GovernanceService(GovernanceRepository(db_path))
+
+
+def get_governance_service() -> GovernanceService:
+    """FastAPI dependency. Takes no parameters on purpose: any parameter here
+    would become a client-controlled query parameter (e.g. ?db_path=)."""
+    return build_governance_service()
