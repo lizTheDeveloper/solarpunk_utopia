@@ -38,9 +38,16 @@ class VouchRequest(BaseModel):
 
 
 class RevocationRequest(BaseModel):
-    """Request to revoke a vouch (compromise detected)."""
+    """Request to revoke a vouch.
+
+    GAP-105: reason is optional — within the 48h cooloff window a vouch
+    can be revoked without a reason (grace for mistakes/coercion).
+    After the cooloff, the endpoint requires a reason.
+    """
     vouch_id: str = Field(description="ID of vouch to revoke")
-    reason: str = Field(description="Why this vouch is being revoked")
+    reason: Optional[str] = Field(
+        default=None, description="Why this vouch is being revoked (optional within cooloff)"
+    )
 
 
 class TrustScore(BaseModel):
@@ -102,8 +109,47 @@ MAX_VOUCHES_PER_MONTH = 5  # GAP-103: Monthly vouch limit
 MIN_KNOWN_HOURS = 24  # GAP-104: Must know person for 24 hours before vouching
 VOUCH_COOLOFF_HOURS = 48  # GAP-105: 48h grace period for no-consequence revocation
 
+# GAP-106: Adding a new genesis node to an existing network requires valid
+# Ed25519 signatures from this many distinct existing genesis nodes (or from
+# all of them, while fewer than this many have registered signing keys).
+GENESIS_MULTISIG_THRESHOLD = 3
+
+
+def required_genesis_signatures(keyed_genesis_count: int) -> int:
+    """Quorum for a genesis addition given how many genesis nodes hold signing keys."""
+    return min(GENESIS_MULTISIG_THRESHOLD, keyed_genesis_count)
+
+
+class GenesisNodeSignature(BaseModel):
+    """One co-signature for a genesis node addition (GAP-106)."""
+    signer_id: str = Field(description="User ID of the existing genesis node signing")
+    signature: str = Field(
+        description="Base64-encoded Ed25519 signature over the canonical addition payload"
+    )
+
+
+class GenesisAddRequest(BaseModel):
+    """Request body for POST /vouch/genesis/add/{user_id} (GAP-106)."""
+    notes: str = ""
+    signing_public_key: str = Field(
+        description="PEM Ed25519 public key of the NEW genesis node; it signs future additions"
+    )
+    signatures: List[GenesisNodeSignature] = Field(
+        default_factory=list,
+        description=(
+            f"Co-signatures over genesis_add_payload(user_id, signing_public_key) from "
+            f"existing genesis nodes (verified against their registered keys); "
+            f"min({GENESIS_MULTISIG_THRESHOLD}, keyed genesis nodes) are required"
+        ),
+    )
+
 # Genesis node IDs (bootstrapped on initial deployment)
 GENESIS_NODES = [
     # These will be configured via environment or initial setup
     # For now, placeholder that will be populated from database
 ]
+
+
+class GenesisSigningKeyRequest(BaseModel):
+    """Register the caller's genesis signing key (only for genesis nodes that have none)."""
+    signing_public_key: str

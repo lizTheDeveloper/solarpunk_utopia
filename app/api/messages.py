@@ -11,11 +11,13 @@ from pydantic import BaseModel
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import os
 import uuid
 import base64
 import sqlite3
 
 from ..database import get_db
+from ..database.vouch_repository import VouchRepository
 from app.auth.middleware import require_auth
 from app.auth.models import User
 from ..crypto import (
@@ -386,6 +388,12 @@ async def send_message(
     # Mesh sync handles WiFi Direct/Bluetooth delivery to recipient
 
     await db.commit()
+
+    # GAP-104: sender and recipient now have a recorded interaction, which
+    # counts toward the vouch cooling period (MIN_KNOWN_HOURS)
+    VouchRepository(os.getenv("DATABASE_PATH", "data/valueflows.db")).record_interaction(
+        user.id, request.recipient_id
+    )
 
     return Message(
         id=message_id,

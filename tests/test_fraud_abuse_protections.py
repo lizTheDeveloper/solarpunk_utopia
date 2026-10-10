@@ -61,6 +61,8 @@ class TestMonthlyVouchLimit:
         ]
         mock_repo.get_vouches_since.return_value = recent_vouches
         mock_repo.get_vouches_for_user.return_value = []
+        # GAP-104: voucher has known the vouchee for more than 24h
+        mock_repo.get_first_interaction.return_value = datetime.now(UTC) - timedelta(hours=MIN_KNOWN_HOURS + 1)
 
         trust_service = WebOfTrustService(mock_repo)
 

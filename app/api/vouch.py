@@ -8,11 +8,15 @@ from app.models.vouch import (
     VouchRequest,
     RevocationRequest,
     TrustScore,
+    GenesisAddRequest,
     TRUST_THRESHOLDS,
+    GenesisSigningKeyRequest,
+    required_genesis_signatures,
 )
 from app.database.vouch_repository import VouchRepository
 from app.services.web_of_trust_service import WebOfTrustService
-from app.auth.middleware import get_current_user
+from app.auth.middleware import require_auth
+from app.auth.models import User
 
 
 router = APIRouter(prefix="/vouch", tags=["web-of-trust"])
@@ -33,7 +37,7 @@ def get_trust_service(repo: VouchRepository = Depends(get_vouch_repo)):
 @router.post("/", response_model=Vouch, summary="Create a vouch for another user")
 async def create_vouch(
     request: VouchRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
     repo: VouchRepository = Depends(get_vouch_repo),
 ):
@@ -71,7 +75,7 @@ async def create_vouch(
 @router.get("/status/{user_id}", response_model=TrustScore, summary="Get trust score for a user")
 async def get_trust_status(
     user_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
     """
@@ -89,7 +93,7 @@ async def get_trust_status(
 
 @router.get("/status", response_model=TrustScore, summary="Get your own trust score")
 async def get_my_trust_status(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
     """
@@ -101,7 +105,7 @@ async def get_my_trust_status(
 
 @router.get("/received", response_model=List[Vouch], summary="Get vouches you've received")
 async def get_received_vouches(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: VouchRepository = Depends(get_vouch_repo),
     include_revoked: bool = False,
 ):
@@ -114,7 +118,7 @@ async def get_received_vouches(
 
 @router.get("/given", response_model=List[Vouch], summary="Get vouches you've given")
 async def get_given_vouches(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: VouchRepository = Depends(get_vouch_repo),
 ):
     """
@@ -127,7 +131,7 @@ async def get_given_vouches(
 @router.post("/revoke", summary="Revoke a vouch")
 async def revoke_vouch(
     request: RevocationRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
     repo: VouchRepository = Depends(get_vouch_repo),
 ):
@@ -146,7 +150,7 @@ async def revoke_vouch(
     Requires:
     - You must be the voucher (can't revoke someone else's vouch)
     """
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, UTC
     from app.models.vouch import VOUCH_COOLOFF_HOURS
 
     vouch = repo.get_vouch(request.vouch_id)
@@ -209,7 +213,7 @@ async def revoke_vouch(
 @router.get("/eligibility/{vouchee_id}", summary="Check if you can vouch for someone")
 async def check_vouch_eligibility(
     vouchee_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
     """
@@ -241,38 +245,90 @@ async def get_trust_thresholds():
     }
 
 
-@router.post("/genesis/add/{user_id}", summary="Add a genesis node (admin only)")
+def _require_ed25519_pem(pem: str) -> None:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    try:
+        key = serialization.load_pem_public_key(pem.encode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="signing_public_key is not a valid PEM public key")
+    if not isinstance(key, Ed25519PublicKey):
+        raise HTTPException(status_code=400, detail="signing_public_key must be an Ed25519 key")
+
+
+@router.post("/genesis/signing-key", summary="Register your genesis signing key (once)")
+async def register_genesis_signing_key(
+    request: GenesisSigningKeyRequest,
+    current_user: User = Depends(require_auth),
+    repo: VouchRepository = Depends(get_vouch_repo),
+):
+    """For genesis nodes created before signing keys existed. A key can be set
+    once; replacing a registered key is not possible through the API."""
+    if not repo.is_genesis_node(current_user.id):
+        raise HTTPException(status_code=403, detail="Only genesis nodes have signing keys")
+    _require_ed25519_pem(request.signing_public_key)
+    if not repo.register_genesis_signing_key(current_user.id, request.signing_public_key):
+        raise HTTPException(status_code=409, detail="A signing key is already registered")
+    return {"success": True}
+
+
+@router.post("/genesis/add/{user_id}", summary="Add a genesis node (multi-sig)")
 async def add_genesis_node(
     user_id: str,
-    notes: str = "",
-    current_user=Depends(get_current_user),
+    request: GenesisAddRequest,
+    current_user: User = Depends(require_auth),
     repo: VouchRepository = Depends(get_vouch_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
     """
     Add a user as a genesis node (trust seed).
 
-    This is a privileged operation for initial network bootstrap.
-    In production, this should require multi-sig or steward consensus.
+    GAP-106: once genesis nodes exist, an addition needs Ed25519 signatures
+    over genesis_add_payload(user_id, signing_public_key) from
+    min(GENESIS_MULTISIG_THRESHOLD, keyed genesis nodes) distinct genesis
+    nodes, each verified against that node's REGISTERED signing key. The
+    caller must be a genesis node.
 
-    For MVP, requires the caller to already be a genesis node or the first user.
+    Only the very first genesis node (empty network) is added without
+    co-signatures — the bootstrap path for a new network.
     """
-    # Check if caller is genesis node (or if no genesis nodes exist yet)
+    _require_ed25519_pem(request.signing_public_key)
     genesis_nodes = repo.get_genesis_nodes()
+    co_signers: List[str] = []
 
     if genesis_nodes:
-        # Existing genesis nodes - verify caller is one
         if not repo.is_genesis_node(current_user.id):
             raise HTTPException(
                 status_code=403,
                 detail="Only existing genesis nodes can add new genesis nodes"
             )
 
+        keyed = len(repo.get_genesis_signing_keys())
+        if keyed == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="No genesis node has a registered signing key; register one via POST /vouch/genesis/signing-key",
+            )
+        required = required_genesis_signatures(keyed)
+        valid_count, co_signers = trust_service.verify_genesis_add_signatures(
+            user_id, request.signing_public_key, request.signatures
+        )
+        if valid_count < required:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Genesis addition requires {required} valid signatures "
+                    f"from distinct existing genesis nodes (got {valid_count})"
+                ),
+            )
+
     # Add the genesis node
+    added_by = current_user.id if not genesis_nodes else ",".join(co_signers)
     success = repo.add_genesis_node(
         user_id=user_id,
-        added_by=current_user.id,
-        notes=notes,
+        added_by=added_by,
+        notes=request.notes,
+        signing_public_key=request.signing_public_key,
     )
 
     if not success:
@@ -285,6 +341,7 @@ async def add_genesis_node(
         "success": True,
         "user_id": user_id,
         "trust_score": trust_score.computed_trust,
+        "co_signers": co_signers,
         "message": f"Added {user_id} as genesis node"
     }
 

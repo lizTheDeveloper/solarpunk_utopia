@@ -11,7 +11,7 @@ Tests:
 import pytest
 import os
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta, UTC
 
 from app.database.vouch_repository import VouchRepository
 from app.services.web_of_trust_service import WebOfTrustService
@@ -226,6 +226,9 @@ def test_vouch_eligibility(vouch_repo, trust_service):
     # Setup: genesis -> alice -> bob
     vouch_repo.add_genesis_node("genesis")
     vouch_repo.create_vouch("genesis", "alice", "trust")
+
+    # GAP-104: alice has known new-user for more than 24h
+    vouch_repo.record_interaction("alice", "new-user", at=datetime.now(UTC) - timedelta(hours=25))
 
     # Alice (0.8 trust) CAN vouch
     eligibility = trust_service.get_vouch_eligibility("alice", "new-user")

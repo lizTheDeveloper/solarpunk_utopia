@@ -8,14 +8,28 @@ Implements the Web of Trust algorithm:
 """
 from typing import List, Dict, Set, Tuple, Optional
 from datetime import datetime, timedelta, UTC
+import json
 from app.models.vouch import (
     TrustScore,
     Vouch,
     TRUST_ATTENUATION,
     MAX_VOUCH_DISTANCE,
     TRUST_THRESHOLDS,
+    GENESIS_MULTISIG_THRESHOLD,
 )
 from app.database.vouch_repository import VouchRepository
+
+
+def genesis_add_payload(user_id: str, signing_public_key: str) -> str:
+    """Canonical payload that genesis co-signers must sign (GAP-106).
+
+    Binds the new node's id AND its signing key, so a signed addition cannot
+    be replayed for a different user or with a substituted key.
+    """
+    return json.dumps(
+        {"action": "add_genesis_node", "user_id": user_id, "signing_public_key": signing_public_key},
+        sort_keys=True,
+    )
 
 
 class WebOfTrustService:
@@ -301,17 +315,60 @@ class WebOfTrustService:
                     "voucher_trust": voucher_trust.computed_trust,
                 }
 
-        # GAP-104: Check cooling period (24 hours known)
-        # For now, we approximate "first interaction" as the earlier of:
-        # 1. First message exchanged with this user (TODO: implement message interaction tracking)
-        # 2. For simplicity in this implementation, we'll require a separate "interaction" timestamp
-        #    This would be tracked in a separate table in production
-        # Since we don't have interaction tracking yet, we'll skip this check for now
-        # but leave the framework in place
-        # TODO: Implement interaction tracking table and check here
+        # GAP-104: Cooling period — must know the person for MIN_KNOWN_HOURS
+        # before vouching. "Known" means a recorded interaction between the
+        # two users (user_interactions table), e.g. an exchanged message.
+        first_interaction = self.vouch_repo.get_first_interaction(voucher_id, vouchee_id)
+
+        if first_interaction is None:
+            return {
+                "can_vouch": False,
+                "reason": f"Must know the person for at least {MIN_KNOWN_HOURS} hours before vouching (no recorded interaction)",
+                "voucher_trust": voucher_trust.computed_trust,
+            }
+
+        hours_known = (datetime.now(UTC) - first_interaction).total_seconds() / 3600
+        if hours_known < MIN_KNOWN_HOURS:
+            hours_remaining = MIN_KNOWN_HOURS - hours_known
+            return {
+                "can_vouch": False,
+                "reason": (
+                    f"Must know the person for at least {MIN_KNOWN_HOURS} hours before vouching "
+                    f"(known for {hours_known:.1f}h, {hours_remaining:.1f}h remaining)"
+                ),
+                "voucher_trust": voucher_trust.computed_trust,
+            }
 
         return {
             "can_vouch": True,
             "reason": "Eligible to vouch",
             "voucher_trust": voucher_trust.computed_trust,
         }
+
+    def verify_genesis_add_signatures(
+        self, user_id: str, signing_public_key: str, signatures: List
+    ) -> Tuple[int, List[str]]:
+        """Verify Ed25519 co-signatures for a genesis addition (GAP-106).
+
+        A signature counts only if it verifies against the signer's
+        REGISTERED genesis signing key. Keys supplied in the request are
+        never trusted — otherwise one person could mint keys and sign as
+        several genesis nodes. Duplicate signers count once.
+
+        Returns:
+            (valid_count, valid_signer_ids)
+        """
+        from app.services.crypto_service import verify_ed25519_signature
+
+        payload = genesis_add_payload(user_id, signing_public_key)
+        registered = self.vouch_repo.get_genesis_signing_keys()
+        valid_signers: List[str] = []
+
+        for sig in signatures:
+            if sig.signer_id in valid_signers:
+                continue
+            key = registered.get(sig.signer_id)
+            if key and verify_ed25519_signature(payload, sig.signature, key):
+                valid_signers.append(sig.signer_id)
+
+        return len(valid_signers), valid_signers

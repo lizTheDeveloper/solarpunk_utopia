@@ -9,6 +9,25 @@ from pathlib import Path
 from typing import Tuple
 
 
+def verify_ed25519_signature(data: str, signature_b64: str, public_key_pem: str) -> bool:
+    """Verify a base64-encoded Ed25519 signature over `data`.
+
+    Stateless (no keypair storage needed), so callers can verify
+    third-party signatures without instantiating a CryptoService.
+
+    Returns:
+        True if the signature is valid, False otherwise (including
+        malformed signatures or public keys).
+    """
+    try:
+        signature_bytes = base64.b64decode(signature_b64)
+        public_key = serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
+        public_key.verify(signature_bytes, data.encode("utf-8"))
+        return True
+    except (InvalidSignature, Exception):
+        return False
+
+
 class CryptoService:
     """
     Ed25519 signing and verification service for DTN bundles.
@@ -103,21 +122,7 @@ class CryptoService:
         Returns:
             True if signature is valid, False otherwise
         """
-        try:
-            # Decode signature
-            signature_bytes = base64.b64decode(signature)
-
-            # Load public key from PEM
-            public_key = serialization.load_pem_public_key(
-                public_key_pem.encode('utf-8')
-            )
-
-            # Verify signature
-            public_key.verify(signature_bytes, data.encode('utf-8'))
-            return True
-
-        except (InvalidSignature, Exception):
-            return False
+        return verify_ed25519_signature(data, signature, public_key_pem)
 
     def get_public_key_pem(self) -> str:
         """Get node's public key as PEM string"""
