@@ -14,7 +14,7 @@ import { OfferCard } from '@/components/OfferCard';
 import { NeedCard } from '@/components/NeedCard';
 import { ProposalCard } from '@/components/ProposalCard';
 import { EmptyState } from '@/components/EmptyState';
-import { Gift, Heart, ArrowLeftRight, Package, AlertCircle } from 'lucide-react';
+import { Gift, Heart, ArrowLeftRight, Package, AlertCircle, Siren } from 'lucide-react';
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -52,6 +52,20 @@ export function HomePage() {
           A gift economy network for resilient communities
         </p>
       </div>
+
+      {/* Emergency - one tap, always visible */}
+      <Link
+        to="/rapid-response"
+        className="block bg-red-600 hover:bg-red-700 text-white rounded-xl p-4 transition-colors focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
+      >
+        <div className="flex items-center gap-3">
+          <Siren className="w-6 h-6 flex-shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="font-semibold">Need help right now?</p>
+            <p className="text-sm text-red-100">Reach the rapid response team</p>
+          </div>
+        </div>
+      </Link>
 
       {/* Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
