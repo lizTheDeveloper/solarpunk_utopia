@@ -533,6 +533,66 @@ class PanicRepository:
         conn.commit()
         conn.close()
 
+    # ===== Seed Phrase Backup Methods =====
+
+    def save_seed_phrase_backup(
+        self, user_id: str, seed_phrase_encrypted: str
+    ) -> SeedPhraseRecovery:
+        """Store (or refresh) the user's encrypted seed phrase backup.
+
+        Only the ciphertext is persisted - the plaintext phrase never
+        touches the database.
+        """
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        now = datetime.now(UTC).isoformat()
+
+        cursor.execute("""
+            INSERT INTO seed_phrase_recoveries
+            (user_id, seed_phrase_encrypted, created_at, last_used)
+            VALUES (?, ?, ?, NULL)
+            ON CONFLICT(user_id) DO UPDATE SET
+                seed_phrase_encrypted = excluded.seed_phrase_encrypted,
+                last_used = NULL
+        """, (user_id, seed_phrase_encrypted, now))
+
+        conn.commit()
+        row = cursor.execute(
+            """
+            SELECT user_id, seed_phrase_encrypted, created_at, last_used
+            FROM seed_phrase_recoveries WHERE user_id = ?
+            """, (user_id,)
+        ).fetchone()
+        conn.close()
+
+        return self._row_to_seed_phrase_backup(row)
+
+    def get_seed_phrase_backup(self, user_id: str) -> Optional[SeedPhraseRecovery]:
+        """Get the user's encrypted seed phrase backup, if any."""
+        conn = sqlite3.connect(self.db_path)
+        row = conn.execute(
+            """
+            SELECT user_id, seed_phrase_encrypted, created_at, last_used
+            FROM seed_phrase_recoveries WHERE user_id = ?
+            """, (user_id,)
+        ).fetchone()
+        conn.close()
+
+        if not row:
+            return None
+
+        return self._row_to_seed_phrase_backup(row)
+
+    @staticmethod
+    def _row_to_seed_phrase_backup(row) -> SeedPhraseRecovery:
+        return SeedPhraseRecovery(
+            user_id=row[0],
+            seed_phrase_encrypted=row[1],
+            created_at=datetime.fromisoformat(row[2]),
+            last_used=datetime.fromisoformat(row[3]) if row[3] else None,
+        )
+
     # ===== Wipe Log Methods =====
 
     def log_wipe(
