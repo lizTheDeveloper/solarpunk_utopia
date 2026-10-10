@@ -37,6 +37,7 @@ export interface Listing {
   listing_type: 'offer' | 'need';
   agent_id: string;
   agent?: Agent;
+  agent_name?: string | null; // Poster's display name (null for anonymous)
   resource_spec_id: string;
   resource_specification?: ResourceSpecification;
   quantity: number;
@@ -57,7 +58,7 @@ export interface Listing {
   visibility?: 'my_cell' | 'my_community' | 'trusted_network' | 'anyone_local' | 'network_wide';
 
   created_at: string;
-  updated_at: string;
+  updated_at?: string | null;
 }
 
 // Sharing preference for inter-community resource visibility

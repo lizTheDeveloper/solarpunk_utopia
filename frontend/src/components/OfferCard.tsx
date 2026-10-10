@@ -16,6 +16,15 @@ interface OfferCardProps {
 
 type UrgencyLevel = 'critical' | 'high' | 'medium' | null;
 
+function listingTitle(offer: Intent): string {
+  return offer.title || offer.resource_specification?.name || 'Untitled';
+}
+
+function posterName(offer: Intent): string {
+  if (offer.anonymous) return 'Anonymous';
+  return offer.agent_name || offer.agent?.name || 'A neighbor';
+}
+
 function calculateUrgency(availableUntil?: string): { level: UrgencyLevel; hoursRemaining: number | null; message: string | null } {
   if (!availableUntil) {
     return { level: null, hoursRemaining: null, message: null };
@@ -61,10 +70,10 @@ export function OfferCard({ offer, onAccept, onEdit, onDelete, showActions = tru
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h3 className="font-semibold text-base sm:text-lg text-gray-900 break-words">
-              {offer.resource_specification?.name || 'Unknown Resource'}
+              {listingTitle(offer)}
             </h3>
             <p className="text-xs sm:text-sm text-gray-600">
-              Offered by {offer.agent?.name || 'Unknown'}
+              Offered by {posterName(offer)}
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -92,7 +101,7 @@ export function OfferCard({ offer, onAccept, onEdit, onDelete, showActions = tru
                     onClick={() => onEdit(offer)}
                     className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
                     title="Edit offer"
-                    aria-label={`Edit offer: ${offer.resource_specification?.name || 'Unknown Resource'}`}
+                    aria-label={`Edit offer: ${listingTitle(offer)}`}
                   >
                     <Edit className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -102,7 +111,7 @@ export function OfferCard({ offer, onAccept, onEdit, onDelete, showActions = tru
                     onClick={handleDelete}
                     className="p-2 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
                     title="Delete offer"
-                    aria-label={`Delete offer: ${offer.resource_specification?.name || 'Unknown Resource'}`}
+                    aria-label={`Delete offer: ${listingTitle(offer)}`}
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -136,9 +145,9 @@ export function OfferCard({ offer, onAccept, onEdit, onDelete, showActions = tru
           </div>
         )}
 
-        {offer.note && (
+        {(offer.description || offer.note) && (
           <p className="text-xs sm:text-sm text-gray-700 border-l-4 border-solarpunk-300 pl-3 italic break-words">
-            {offer.note}
+            {offer.description || offer.note}
           </p>
         )}
 

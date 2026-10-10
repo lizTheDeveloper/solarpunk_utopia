@@ -14,6 +14,15 @@ interface NeedCardProps {
   isOwner?: boolean;
 }
 
+function listingTitle(need: Intent): string {
+  return need.title || need.resource_specification?.name || 'Untitled';
+}
+
+function posterName(need: Intent): string {
+  if (need.anonymous) return 'Anonymous';
+  return need.agent_name || need.agent?.name || 'A neighbor';
+}
+
 export function NeedCard({ need, onFulfill, onEdit, onDelete, showActions = true, isOwner = false }: NeedCardProps) {
   const handleDelete = () => {
     toast.warning('Are you sure you want to delete this need?', {
@@ -35,10 +44,10 @@ export function NeedCard({ need, onFulfill, onEdit, onDelete, showActions = true
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h3 className="font-semibold text-base sm:text-lg text-gray-900 break-words">
-              {need.resource_specification?.name || 'Unknown Resource'}
+              {listingTitle(need)}
             </h3>
             <p className="text-xs sm:text-sm text-gray-600">
-              Needed by {need.agent?.name || 'Unknown'}
+              Needed by {posterName(need)}
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -52,7 +61,7 @@ export function NeedCard({ need, onFulfill, onEdit, onDelete, showActions = true
                     onClick={() => onEdit(need)}
                     className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
                     title="Edit need"
-                    aria-label={`Edit need: ${need.resource_specification?.name || 'Unknown Resource'}`}
+                    aria-label={`Edit need: ${listingTitle(need)}`}
                   >
                     <Edit className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -62,7 +71,7 @@ export function NeedCard({ need, onFulfill, onEdit, onDelete, showActions = true
                     onClick={handleDelete}
                     className="p-2 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
                     title="Delete need"
-                    aria-label={`Delete need: ${need.resource_specification?.name || 'Unknown Resource'}`}
+                    aria-label={`Delete need: ${listingTitle(need)}`}
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -96,9 +105,9 @@ export function NeedCard({ need, onFulfill, onEdit, onDelete, showActions = true
           </div>
         )}
 
-        {need.note && (
+        {(need.description || need.note) && (
           <p className="text-xs sm:text-sm text-gray-700 border-l-4 border-blue-300 pl-3 italic break-words">
-            {need.note}
+            {need.description || need.note}
           </p>
         )}
 
