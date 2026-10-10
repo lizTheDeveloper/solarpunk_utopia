@@ -1,7 +1,8 @@
 import asyncio
+import json
 import logging
-from datetime import datetime
-from typing import Optional
+from datetime import datetime, timezone
+from typing import List, Optional
 
 from ..models import Priority, QueueName
 from ..database import QueueManager
@@ -73,6 +74,26 @@ class CacheService:
         async with self._cache_lock:
             return await self._enforce_budget_internal()
 
+    async def evict_until(self, target_size_bytes: int) -> int:
+        """
+        Evict bundles until the cache is at or below target_size_bytes.
+
+        Eviction policy (same as budget enforcement):
+        1. Delete expired bundles first
+        2. Delete low-priority bundles (oldest first), never from outbox
+        3. Delete oldest normal-priority bundles, never from outbox/pending
+
+        Emergency and perishable bundles are never evicted.
+
+        Args:
+            target_size_bytes: Cache size to evict down to (bytes)
+
+        Returns:
+            Number of bundles evicted (0 if already under target)
+        """
+        async with self._cache_lock:
+            return await self._evict_until_unlocked(target_size_bytes)
+
     async def can_accept_bundle(self, bundle_size_bytes: int) -> bool:
         """
         Check if we can accept a new bundle given its size.
@@ -108,8 +129,20 @@ class CacheService:
         if not await self.is_near_budget():
             return 0
 
+        evicted_count = await self._evict_until_unlocked(
+            self.storage_budget_bytes * 0.90
+        )
+        logger.info(f"Cache budget enforced: evicted {evicted_count} bundles")
+        return evicted_count
+
+    async def _evict_until_unlocked(self, target_size_bytes: int) -> int:
+        """
+        Evict bundles down to target_size_bytes (caller must hold lock).
+        """
         evicted_count = 0
-        target_size = self.storage_budget_bytes * 0.90  # Target 90% after eviction
+
+        if await self.get_current_cache_size() <= target_size_bytes:
+            return evicted_count
 
         # Step 1: Delete expired bundles
         expired_bundles = await QueueManager.list_queue(QueueName.EXPIRED, limit=1000)
@@ -118,8 +151,7 @@ class CacheService:
             evicted_count += 1
 
             current_size = await self.get_current_cache_size()
-            if current_size <= target_size:
-                logger.info(f"Cache budget enforced: evicted {evicted_count} bundles")
+            if current_size <= target_size_bytes:
                 return evicted_count
 
         # Step 2: Delete low-priority bundles (oldest first)
@@ -135,8 +167,7 @@ class CacheService:
                 evicted_count += 1
 
                 current_size = await self.get_current_cache_size()
-                if current_size <= target_size:
-                    logger.info(f"Cache budget enforced: evicted {evicted_count} bundles")
+                if current_size <= target_size_bytes:
                     return evicted_count
 
         # Step 3: Delete oldest normal-priority bundles
@@ -151,12 +182,47 @@ class CacheService:
                 evicted_count += 1
 
                 current_size = await self.get_current_cache_size()
-                if current_size <= target_size:
-                    logger.info(f"Cache budget enforced: evicted {evicted_count} bundles")
+                if current_size <= target_size_bytes:
                     return evicted_count
 
-        logger.info(f"Cache budget enforced: evicted {evicted_count} bundles")
         return evicted_count
+
+    async def set_priority_policy(self, role: str, adjustments: List[str]) -> dict:
+        """
+        Persist an approved cache priority policy for the node's role.
+
+        Args:
+            role: Node role the policy optimizes for (citizen/bridge/ap/library)
+            adjustments: Priority adjustment directives from the approved proposal
+
+        Returns:
+            Confirmation with the stored policy
+        """
+        policy = {
+            "role": role,
+            "adjustments": list(adjustments),
+            "set_at": datetime.now(timezone.utc).isoformat(),
+        }
+        db = await get_db()
+        await db.execute(
+            """
+            INSERT INTO metadata (key, value) VALUES ('cache_priority_policy', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (json.dumps(policy),),
+        )
+        await db.commit()
+        logger.info(f"Cache priority policy stored for role {role}")
+        return {"stored": True, "policy": policy}
+
+    async def get_priority_policy(self) -> Optional[dict]:
+        """Get the persisted cache priority policy, if any."""
+        db = await get_db()
+        cursor = await db.execute(
+            "SELECT value FROM metadata WHERE key = 'cache_priority_policy'"
+        )
+        row = await cursor.fetchone()
+        return json.loads(row["value"]) if row else None
 
     async def _get_oldest_bundles_by_priority(
         self,

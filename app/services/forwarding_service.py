@@ -1,8 +1,12 @@
+import json
 import logging
+import uuid
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from ..models import Bundle, Priority, Audience, QueueName
 from ..database import QueueManager
+from ..database.db import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +25,57 @@ class ForwardingService:
     def __init__(self):
         """Initialize forwarding service"""
         pass
+
+    async def apply_forwarding_policy(self, policy: dict) -> dict:
+        """
+        Validate and persist an approved forwarding policy on the node.
+
+        The policy categorizes bundles into aggressive_forward, on_request
+        and opportunistic forwarding and sets the bandwidth budget.
+
+        Args:
+            policy: Policy dict with aggressive_forward/on_request/
+                opportunistic lists (and optional bandwidth_budget_mbps)
+
+        Returns:
+            Confirmation with the stored policy id
+
+        Raises:
+            ValueError: If required policy keys are missing or not lists
+        """
+        required = ("aggressive_forward", "on_request", "opportunistic")
+        missing = [key for key in required if not isinstance(policy.get(key), list)]
+        if missing:
+            raise ValueError(
+                f"Invalid forwarding policy, missing or non-list keys: {missing}"
+            )
+
+        policy_id = f"policy:{uuid.uuid4().hex[:12]}"
+        record = {
+            "policy_id": policy_id,
+            "policy": policy,
+            "applied_at": datetime.now(timezone.utc).isoformat(),
+        }
+        db = await get_db()
+        await db.execute(
+            """
+            INSERT INTO metadata (key, value) VALUES ('forwarding_policy', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (json.dumps(record),),
+        )
+        await db.commit()
+        logger.info(f"Forwarding policy {policy_id} applied")
+        return {"applied": True, "policy_id": policy_id, "policy": policy}
+
+    async def get_forwarding_policy(self) -> Optional[dict]:
+        """Get the applied forwarding policy, if any."""
+        db = await get_db()
+        cursor = await db.execute(
+            "SELECT value FROM metadata WHERE key = 'forwarding_policy'"
+        )
+        row = await cursor.fetchone()
+        return json.loads(row["value"]) if row else None
 
     async def get_bundles_for_forwarding(
         self,

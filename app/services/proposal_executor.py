@@ -12,6 +12,8 @@ from typing import Dict, Any, Optional
 from datetime import datetime, timezone
 
 from app.agents.framework import Proposal, ProposalType, ProposalStatus
+from app.services.cache_service import CacheService
+from app.services.forwarding_service import ForwardingService
 
 logger = logging.getLogger(__name__)
 
@@ -23,15 +25,35 @@ class ProposalExecutor:
     This is the critical bridge that turns agent suggestions into real actions.
     """
 
-    def __init__(self, vf_api_base: str = "http://localhost:8001"):
+    def __init__(
+        self,
+        vf_api_base: str = "http://localhost:8001",
+        cache_service: Optional[CacheService] = None,
+        forwarding_service: Optional[ForwardingService] = None,
+    ):
         """
         Initialize executor.
 
         Args:
             vf_api_base: Base URL for ValueFlows API
+            cache_service: CacheService for cache proposals (default: real one)
+            forwarding_service: ForwardingService for forwarding proposals
+                (default: real one)
         """
         self.vf_api_base = vf_api_base
         self.client = httpx.AsyncClient(timeout=30.0)
+        self._cache_service = cache_service
+        self._forwarding_service = forwarding_service
+
+    def _get_cache_service(self) -> CacheService:
+        if self._cache_service is None:
+            self._cache_service = CacheService()
+        return self._cache_service
+
+    def _get_forwarding_service(self) -> ForwardingService:
+        if self._forwarding_service is None:
+            self._forwarding_service = ForwardingService()
+        return self._forwarding_service
 
     async def execute_proposal(self, proposal: Proposal) -> Dict[str, Any]:
         """
@@ -404,46 +426,70 @@ class ProposalExecutor:
 
     async def _execute_cache_eviction(self, proposal: Proposal) -> Dict[str, Any]:
         """
-        Execute CACHE_EVICTION by triggering cache cleanup.
+        Execute CACHE_EVICTION by evicting real bundles via CacheService.
+
+        Frees target_free_mb from the node's bundle cache using the
+        standard eviction policy (expired -> low -> oldest normal;
+        emergency/perishable and unsent outbox bundles are protected).
         """
         data = proposal.data
+        target_free_mb = data.get("target_free_mb")
+        if target_free_mb is None:
+            raise ValueError(f"Cache eviction proposal missing target_free_mb: {data}")
 
-        # TODO: Integrate with CacheService
-        logger.info(f"Cache eviction approved: {data.get('target_free_mb')}MB")
+        service = self._get_cache_service()
+        size_before = await service.get_current_cache_size()
+        target_bytes = max(0, size_before - int(target_free_mb * 1024 * 1024))
+        evicted_count = await service.evict_until(target_bytes)
+        size_after = await service.get_current_cache_size()
+
+        logger.info(
+            f"Cache eviction {proposal.proposal_id}: evicted {evicted_count} bundle(s), "
+            f"freed {size_before - size_after} bytes"
+        )
 
         return {
             "eviction_id": proposal.proposal_id,
-            "target_free_mb": data.get("target_free_mb"),
+            "target_free_mb": target_free_mb,
+            "evicted_count": evicted_count,
+            "cache_size_bytes_before": size_before,
+            "cache_size_bytes_after": size_after,
+            "freed_bytes": size_before - size_after,
         }
 
     async def _execute_cache_priority(self, proposal: Proposal) -> Dict[str, Any]:
         """
-        Execute CACHE_PRIORITY by updating cache priorities.
+        Execute CACHE_PRIORITY by persisting the approved role policy
+        via CacheService.
         """
         data = proposal.data
+        role = data.get("role")
+        if not role:
+            raise ValueError(f"Cache priority proposal missing role: {data}")
 
-        # TODO: Integrate with CacheService
-        logger.info(f"Cache priority update approved for role: {data.get('role')}")
+        service = self._get_cache_service()
+        stored = await service.set_priority_policy(role, data.get("adjustments", []))
 
-        return {
-            "priority_id": proposal.proposal_id,
-            "role": data.get("role"),
-            "adjustments": data.get("adjustments"),
-        }
+        logger.info(f"Cache priority policy stored for role {role}")
+
+        return {"priority_id": proposal.proposal_id, **stored}
 
     async def _execute_forwarding_policy(self, proposal: Proposal) -> Dict[str, Any]:
         """
-        Execute FORWARDING_POLICY by updating forwarding rules.
+        Execute FORWARDING_POLICY by applying the approved policy via
+        ForwardingService.
         """
         data = proposal.data
+        policy = data.get("policy")
+        if not isinstance(policy, dict):
+            raise ValueError(f"Forwarding policy proposal missing policy: {data}")
 
-        # TODO: Integrate with ForwardingService
-        logger.info(f"Forwarding policy approved: {proposal.title}")
+        service = self._get_forwarding_service()
+        applied = await service.apply_forwarding_policy(policy)
 
-        return {
-            "policy_id": proposal.proposal_id,
-            "policy": data.get("policy"),
-        }
+        logger.info(f"Forwarding policy applied: {applied.get('policy_id')}")
+
+        return {"proposal_id": proposal.proposal_id, **applied}
 
     async def close(self):
         """Close HTTP client"""
