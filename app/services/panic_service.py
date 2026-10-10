@@ -451,6 +451,13 @@ class PanicService:
             ("DELETE FROM cell_members WHERE user_id = ?", (user_id,)),
         ])
 
+        # 9. Wipe the on-device encrypted seed phrase backup: after a duress
+        # wipe nothing that can be cracked offline into the person's root
+        # identity key may remain (they recover from their own copy).
+        _sweep("seed_phrase_backup", [
+            ("DELETE FROM seed_phrase_recoveries WHERE user_id = ?", (user_id,)),
+        ])
+
         conn.commit()
         conn.close()
 
@@ -547,6 +554,12 @@ class PanicService:
         Raises:
             ValueError: If the seed phrase is not valid BIP39.
         """
+        from app.auth.password import password_problem
+        problem = password_problem(password)
+        if problem:
+            # This ciphertext protects the root identity key against offline
+            # cracking if the device is taken: same bar as an account password.
+            raise ValueError(problem)
         derive_ed25519_from_seed_phrase(seed_phrase)
         encrypted = self.encrypt_seed_phrase_service(seed_phrase, password)
         return self.repo.save_seed_phrase_backup(user_id, encrypted)
