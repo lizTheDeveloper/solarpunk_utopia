@@ -115,3 +115,26 @@ async def test_urgent_alert_bundle_also_reachable_by_sync_pull(service):
         "get_bundles_for_forwarding"
     )
     assert all(b.priority == Priority.PERISHABLE for b in alert_bundles)
+
+
+def test_outbox_drain_terminates_when_a_bundle_cannot_move(monkeypatch):
+    """A bundle that fails to move must not hang the sync worker."""
+    import asyncio
+    from app.services.forwarding_service import ForwardingService
+    from app.database import queues
+
+    stuck = type("B", (), {"bundleId": "b:stuck"})()
+    calls = []
+    async def list_queue(q, limit=500):
+        calls.append(q)
+        if len(calls) > 50:
+            raise AssertionError("outbox drain is looping forever on an unmovable bundle")
+        return [stuck]
+    async def move(bid, a, b):
+        return False
+    monkeypatch.setattr(queues.QueueManager, "list_queue", staticmethod(list_queue))
+    monkeypatch.setattr(queues.QueueManager, "move", staticmethod(move))
+
+    svc = ForwardingService.__new__(ForwardingService)
+    moved = asyncio.run(svc._drain_outbox_to_pending())
+    assert moved == 0

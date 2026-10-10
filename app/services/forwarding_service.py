@@ -224,13 +224,21 @@ class ForwardingService:
             )
             if not outbox_bundles:
                 break
+            moved_this_pass = 0
             for bundle in outbox_bundles:
                 if await QueueManager.move(
                     bundle.bundleId,
                     QueueName.OUTBOX,
                     QueueName.PENDING
                 ):
-                    moved += 1
+                    moved_this_pass += 1
+                else:
+                    logger.error(f"Could not move bundle {bundle.bundleId} from outbox to pending")
+            moved += moved_this_pass
+            if moved_this_pass == 0:
+                # Every remaining bundle failed to move: stop rather than spin
+                # forever; they are retried on the next sync.
+                break
         if moved:
             logger.info(f"Drained {moved} bundle(s) from outbox to pending")
         return moved
