@@ -86,22 +86,27 @@ class PerishablesDispatcher(BaseAgent):
 
         Returns:
             List of items with expiry_date within next 7 days
+
+        Raises:
+            Exception: if the VF database query fails.  Swallowing the
+                error and returning [] would make a DB outage
+                indistinguishable from "nothing is expiring", so expiring
+                food would silently never be flagged.  BaseAgent.run()
+                records the failed run instead.
         """
         if self.db_client is None:
             from ..clients.vf_client import VFClient
             self.db_client = VFClient()
 
-        try:
-            # Query offers expiring within 7 days (168 hours)
-            expiring_items = await self.db_client.get_expiring_offers(hours=168)
-            return expiring_items
-        except Exception as e:
-            logger.warning(f"Failed to query VF database, using empty list: {e}")
-            return []
+        # Query offers expiring within 7 days (168 hours)
+        expiring_items = await self.db_client.get_expiring_offers(hours=168)
+        return expiring_items
 
     def _hours_until_expiry(self, expiry_date: datetime) -> float:
-        """Calculate hours until expiry"""
-        delta = expiry_date - datetime.now(timezone.utc)
+        """Calculate hours until expiry (naive timestamps use local time,
+        matching the convention the ValueFlows node stores them in)"""
+        now = datetime.now(timezone.utc) if expiry_date.tzinfo else datetime.now()
+        delta = expiry_date - now
         return delta.total_seconds() / 3600
 
     async def _propose_critical_action(self, item: Dict[str, Any]) -> Optional[Proposal]:
@@ -284,38 +289,27 @@ class PerishablesDispatcher(BaseAgent):
 
         Returns:
             List of matching needs, sorted by relevance
+
+        Raises:
+            Exception: if the VF database query fails.  Falling back to a
+                hardcoded mock need on DB failure would fabricate a match
+                (and a DB outage would mask as "no matching needs").
         """
         # Query actual VF database via client
         if self.db_client is None:
             from ..clients.vf_client import VFClient
             self.db_client = VFClient()
 
-        try:
-            # Get all active needs and filter by category
-            category = item.get("category")
-            needs = await self.db_client.get_active_needs(category=category)
+        # Get all active needs and filter by category
+        category = item.get("category")
+        needs = await self.db_client.get_active_needs(category=category)
 
-            # Filter by matching resource
-            matching_needs = [
-                need for need in needs
-                if need.get("resource", "").lower() == item.get("resource", "").lower()
-            ]
-            return matching_needs
-        except Exception as e:
-            logger.warning(f"Failed to query VF database for needs: {e}")
-            # Fallback to mock data if DB unavailable
-            return [
-                {
-                    "id": "need:bob-tomatoes",
-                    "user_id": "bob",
-                    "user_name": "Bob",
-                    "resource": "tomatoes",
-                    "category": "food:produce",
-                    "quantity": 5.0,
-                    "unit": "lbs",
-                    "bundle_id": "bundle:need-bob-tomatoes",
-                }
-            ] if item["resource"] == "tomatoes" else []
+        # Filter by matching resource
+        matching_needs = [
+            need for need in needs
+            if need.get("resource", "").lower() == item.get("resource", "").lower()
+        ]
+        return matching_needs
 
     def _is_cookable(self, item: Dict[str, Any]) -> bool:
         """Check if item is suitable for batch cooking"""

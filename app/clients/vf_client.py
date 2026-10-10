@@ -22,7 +22,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -377,10 +377,14 @@ class VFClient:
             location = self._get_location(listing.location_id) if listing.location_id else None
             resource_spec = self._get_resource_spec(listing.resource_spec_id)
 
-            # Calculate hours until expiry
+            # Calculate hours until expiry (naive timestamps use local
+            # time, matching find_expiring_soon's convention)
             if listing.available_until:
-                from datetime import datetime
-                hours_left = (listing.available_until - datetime.now()).total_seconds() / 3600
+                if listing.available_until.tzinfo is None:
+                    now = datetime.now()
+                else:
+                    now = datetime.now(timezone.utc)
+                hours_left = (listing.available_until - now).total_seconds() / 3600
             else:
                 hours_left = 99999  # No expiry
 
