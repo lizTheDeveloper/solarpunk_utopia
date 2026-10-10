@@ -9,7 +9,7 @@ import bcrypt
 
 BCRYPT_ROUNDS = 12
 MIN_LENGTH = 10
-MAX_LENGTH = 128  # bcrypt only reads 72 bytes; also bounds hashing cost
+MAX_BYTES = 72  # bcrypt ignores everything after 72 bytes; refuse rather than silently truncate
 
 # The most common passwords in public breach corpora (lowercased).
 COMMON = frozenset("""
@@ -30,8 +30,8 @@ def password_problem(password: str) -> str | None:
     """Why this password is not acceptable, or None if it is."""
     if len(password) < MIN_LENGTH:
         return f"Password must be at least {MIN_LENGTH} characters"
-    if len(password) > MAX_LENGTH:
-        return f"Password must be at most {MAX_LENGTH} characters"
+    if len(password.encode("utf-8")) > MAX_BYTES:
+        return f"Password must be at most {MAX_BYTES} bytes (about {MAX_BYTES} letters)"
     if password.lower() in COMMON or len(set(password)) < 4:
         return "That password is too easy to guess"
     return None
@@ -41,8 +41,15 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(BCRYPT_ROUNDS)).decode("ascii")
 
 
+def normalize_name(name: str) -> str:
+    """Names are compared trimmed and case-insensitively, so 'Alice ' cannot pose as 'alice'."""
+    return " ".join(name.split())
+
+
 def verify_password(stored_hash: str | None, password: str) -> bool:
-    """Constant-time check. With no stored hash, still spends one bcrypt check."""
+    """Constant-time check. With no stored hash, still spends one bcrypt check.
+    Over-long input is truncated to what bcrypt reads (never accepted at set time)."""
+    password = password.encode("utf-8")[:MAX_BYTES].decode("utf-8", "ignore")
     if not stored_hash:
         bcrypt.checkpw(password.encode("utf-8"), _DUMMY_HASH)
         return False

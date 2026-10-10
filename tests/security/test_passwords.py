@@ -114,3 +114,56 @@ def test_t7_password_never_appears_in_model_repr():
     from app.auth.models import UserCreate, LoginRequest
     assert "hunter22-secret" not in repr(UserCreate(name="x", password="hunter22-secret"))
     assert "hunter22-secret" not in repr(LoginRequest(name="x", password="hunter22-secret"))
+
+
+def test_simultaneous_registrations_cannot_create_two_accounts_with_one_name(client):
+    import asyncio, httpx
+    from app.main import app
+
+    import app.database.db as db_module
+
+    async def burst():
+        db_module._db_connection = None  # the app's connection must belong to this event loop
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as ac:
+                return await asyncio.gather(*[
+                    ac.post("/auth/register", json={"name": "twin", "password": f"passphrase number {i}"}) for i in range(8)
+                ])
+        finally:
+            if db_module._db_connection is not None:
+                await db_module._db_connection.close()
+            db_module._db_connection = None
+    statuses = sorted(r.status_code for r in asyncio.run(burst()))
+    assert statuses.count(200) == 1 and statuses.count(409) == 7
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    assert conn.execute("SELECT COUNT(*) FROM users WHERE name='twin'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_look_alike_names_are_the_same_name(client):
+    register_user(client, "alice")
+    for variant in ("Alice", " alice", "ALICE ", "alice  "):
+        r = client.post("/auth/register", json={"name": variant, "password": "another passphrase"})
+        assert r.status_code == 409, variant
+    assert _login(client, "  Alice ", TEST_PASSWORD).status_code == 200
+
+
+def test_ambiguous_legacy_duplicate_names_never_log_in(client):
+    register_user(client, "seed2")
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    from app.auth.password import hash_password
+    h = hash_password(TEST_PASSWORD)
+    for uid in ("user:dup1", "user:dup2"):
+        conn.execute("INSERT INTO users (id, name, created_at, settings, password_hash) VALUES (?, 'dupe', '2026-01-01T00:00:00+00:00', '{}', ?)", (uid, h))
+    conn.commit(); conn.close()
+    assert _login(client, "dupe", TEST_PASSWORD).status_code == 401
+
+
+def test_password_longer_than_bcrypt_reads_is_refused_not_truncated(client):
+    long_pw = "x1y2z3" * 13  # 78 bytes
+    assert client.post("/auth/register", json={"name": "longpw", "password": long_pw}).status_code == 422
+
+
+def test_oversized_inputs_are_rejected_cheaply(client):
+    assert client.post("/auth/login", json={"name": "a", "password": "p" * 100_000}).status_code == 422
+    assert client.post("/auth/register", json={"name": "n" * 1000, "password": TEST_PASSWORD}).status_code == 422

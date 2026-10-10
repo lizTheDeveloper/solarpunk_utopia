@@ -22,8 +22,8 @@ class User(BaseModel):
 
 class UserCreate(BaseModel):
     """User creation request"""
-    name: str
-    password: str = Field(repr=False)
+    name: str = Field(min_length=1, max_length=64)
+    password: str = Field(repr=False, max_length=256)
     email: Optional[str] = None
 
 
@@ -38,14 +38,14 @@ class Session(BaseModel):
 
 class LoginRequest(BaseModel):
     """Login request"""
-    name: str
-    password: str = Field(repr=False)
+    name: str = Field(max_length=64)
+    password: str = Field(repr=False, max_length=256)
 
 
 class SetPasswordRequest(BaseModel):
     """Set or change the caller's password (current_password required once one exists)."""
-    new_password: str = Field(repr=False)
-    current_password: Optional[str] = Field(default=None, repr=False)
+    new_password: str = Field(repr=False, max_length=256)
+    current_password: Optional[str] = Field(default=None, repr=False, max_length=256)
 
 
 class LoginResponse(BaseModel):

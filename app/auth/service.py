@@ -13,7 +13,7 @@ import json
 
 from .models import User, UserCreate, Session, LoginResponse
 from .pin import hash_pin, verify_stored_pin
-from .password import hash_password, verify_password, password_problem
+from .password import hash_password, verify_password, password_problem, normalize_name
 from app.database.db import get_db
 
 
@@ -49,23 +49,27 @@ class AuthService:
         if problem:
             raise AuthService.WeakPassword(problem)
 
+        name = normalize_name(user_data.name)
+        if not name:
+            raise AuthService.WeakPassword("Name cannot be empty")
         db = await get_db()
-        cursor = await db.execute("SELECT 1 FROM users WHERE name = ?", (user_data.name,))
-        if await cursor.fetchone():
-            raise AuthService.NameTaken(user_data.name)
-
         user_id = f"user:{uuid.uuid4()}"
         now = datetime.now(timezone.utc).isoformat()
-        await db.execute(
+        # One statement, so two simultaneous registrations cannot both create
+        # the name; compared case-insensitively and trimmed (no look-alikes).
+        cursor = await db.execute(
             """
             INSERT INTO users (id, name, email, created_at, last_login, settings, password_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(name)) = lower(?))
             """,
-            (user_id, user_data.name, user_data.email, now, now, '{}', hash_password(user_data.password))
+            (user_id, name, user_data.email, now, now, '{}', hash_password(user_data.password), name)
         )
         await db.commit()
+        if cursor.rowcount != 1:
+            raise AuthService.NameTaken(name)
 
-        user = User(id=user_id, name=user_data.name, email=user_data.email,
+        user = User(id=user_id, name=name, email=user_data.email,
                     created_at=datetime.fromisoformat(now), last_login=datetime.fromisoformat(now), settings={})
         session = await self._create_session(user.id)
         return LoginResponse(user=user, token=session.token, expires_at=session.expires_at)
@@ -86,10 +90,13 @@ class AuthService:
 
         cursor = await db.execute(
             "SELECT id, name, email, created_at, last_login, settings, password_hash, login_locked_until "
-            "FROM users WHERE name = ?",
-            (name,)
+            "FROM users WHERE lower(trim(name)) = lower(?)",
+            (normalize_name(name),)
         )
-        row = await cursor.fetchone()
+        rows = await cursor.fetchall()
+        # Legacy data can hold two accounts with the same name (registration
+        # used to be check-then-insert). Never guess which one is meant.
+        row = rows[0] if len(rows) == 1 else None
         if not row or not row[6]:
             verify_password(None, password)  # same work as a real check (T4, T6)
             return None
