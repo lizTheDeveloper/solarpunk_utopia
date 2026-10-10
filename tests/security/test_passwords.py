@@ -206,3 +206,18 @@ def test_nobody_can_register_a_legacy_persons_name(client):
         conn.execute("INSERT INTO users (id, name, created_at, settings) VALUES (?, ?, '2026-01-01', '{}')", (uid, name))
     conn.commit(); conn.close()
     assert client.post("/auth/register", json={"name": "BEA", "password": "attacker passphrase"}).status_code == 409
+
+
+def test_setting_a_password_does_not_resolve_an_ambiguous_name(client):
+    """Two legacy 'dana' accounts: whichever sets a password first must NOT become 'the' dana."""
+    register_user(client, "seed4")
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    for uid, tok in (("user:d1", "tok-d1"), ("user:d2", "tok-d2")):
+        conn.execute("INSERT INTO users (id, name, created_at, settings) VALUES (?, 'dana', '2026-01-01', '{}')", (uid,))
+        conn.execute("INSERT INTO sessions (id, user_id, token, expires_at, created_at) VALUES (?, ?, ?, '2099-01-01T00:00:00+00:00', '2026-01-01')", (tok, uid, tok))
+    conn.commit(); conn.close()
+    csrf = client.post("/auth/csrf-token").json()["csrf_token"]
+    r = client.post("/auth/set-password", json={"new_password": "first claimant phrase"},
+                    headers={"Authorization": "Bearer tok-d2", "X-CSRF-Token": csrf})
+    assert r.status_code == 200
+    assert _login(client, "dana", "first claimant phrase").status_code == 401, "ambiguous name must stay unresolved"

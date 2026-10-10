@@ -211,10 +211,18 @@ class AuthService:
         cursor = await db.execute("SELECT name, name_key FROM users WHERE id = ?", (user_id,))
         name, key = await cursor.fetchone()
         if key is None:
-            try:
-                await db.execute("UPDATE users SET name_key = ? WHERE id = ?", (name_key(name), user_id))
-            except sqlite3.IntegrityError:
-                pass  # key taken by another account: stays NULL, cannot log in by name
+            # Claim the name only if NO other account maps to it — keyless
+            # legacy duplicates included. Otherwise setting a password first
+            # would let one holder of an ambiguous name (possibly an old
+            # impostor account) take it over.
+            wanted = name_key(name)
+            cursor = await db.execute("SELECT id, name, name_key FROM users WHERE id != ?", (user_id,))
+            clash = any((k or name_key(n)) == wanted for _, n, k in await cursor.fetchall())
+            if not clash:
+                try:
+                    await db.execute("UPDATE users SET name_key = ? WHERE id = ?", (wanted, user_id))
+                except sqlite3.IntegrityError:
+                    pass  # taken concurrently: stays NULL, cannot log in by name
         await db.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (user_id, keep_token))
         await db.commit()
 
