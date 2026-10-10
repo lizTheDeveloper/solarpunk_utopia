@@ -133,7 +133,7 @@ async def trigger_alert(
         coordinates = None
 
     try:
-        alert = service.create_alert(
+        alert = await service.create_alert(
             user_id=user_id,
             cell_id=request.cell_id,
             alert_type=request.alert_type,
