@@ -2,13 +2,13 @@
 
 import re
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, field_validator
 from typing import Optional
 from starlette.responses import Response
 
-from app.auth.models import UserCreate, LoginRequest, LoginResponse, User
-from app.auth.service import get_auth_service
+from app.auth.models import UserCreate, LoginRequest, LoginResponse, User, SetPasswordRequest
+from app.auth.service import get_auth_service, AuthService
 from app.auth.middleware import get_current_user, require_auth
 from app.config import settings
 from app.middleware.csrf import generate_csrf_token
@@ -39,32 +39,62 @@ class SetPinRequest(PinRequest):
 @router.post("/register", response_model=LoginResponse)
 async def register(user_data: UserCreate):
     """
-    Register a new user (or login if name already exists).
+    Create an account with a name and password.
 
-    Simple name-based registration - perfect for workshops and demos.
-    No passwords, no email verification needed.
+    An existing name is refused (409) — register never logs into an
+    existing account (that was name-only impersonation).
     """
     auth_service = get_auth_service()
-    return await auth_service.register(user_data)
+    try:
+        return await auth_service.register(user_data)
+    except AuthService.WeakPassword as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except AuthService.NameTaken:
+        raise HTTPException(status_code=409, detail="That name is already taken")
 
 
 @router.post("/login", response_model=LoginResponse)
 async def login(request: LoginRequest):
     """
-    Login with username.
+    Log in with name and password.
 
-    Simple name-based login for local/demo mode.
+    Every failure — unknown name, wrong password, too many attempts, or an
+    account that has not set a password yet — gets the same 401, so the
+    response does not reveal which names exist.
     """
     auth_service = get_auth_service()
-    result = await auth_service.login(request.name)
-
+    result = await auth_service.login(request.name, request.password)
     if not result:
-        raise HTTPException(
-            status_code=404,
-            detail=f"User '{request.name}' not found. Try registering first."
-        )
-
+        raise HTTPException(status_code=401, detail="Invalid name or password")
     return result
+
+
+@router.post("/set-password")
+async def set_password(request: SetPasswordRequest, http_request: Request,
+                       user: User = Depends(require_auth)):
+    """
+    Set or change your password.
+
+    Accounts created before passwords existed set one here from the session
+    they already hold (no current_password). Changing an existing password
+    needs current_password (attempt-limited like login) and signs out every
+    other session.
+    """
+    auth_service = get_auth_service()
+    token = (http_request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    try:
+        await auth_service.set_password(user.id, request.new_password, request.current_password, keep_token=token)
+    except AuthService.WeakPassword as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except PermissionError:
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    return {"message": "Password set"}
+
+
+@router.get("/password-status")
+async def password_status(user: User = Depends(require_auth)):
+    """Whether your account has a password (legacy accounts are prompted to set one)."""
+    return {"password_set": await get_auth_service().has_password(user.id)}
 
 
 @router.post("/logout")

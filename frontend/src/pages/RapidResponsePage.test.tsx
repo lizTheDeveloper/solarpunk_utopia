@@ -69,6 +69,7 @@ describe('GAP-154 RapidResponsePage cell derivation', () => {
       loading: false,
       isAuthenticated: true,
       login: vi.fn(),
+      register: vi.fn(),
       logout: vi.fn(),
     });
 
