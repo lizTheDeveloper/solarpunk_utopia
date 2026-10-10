@@ -10,6 +10,7 @@ Provides transparency into AI matching decisions:
 from app.auth.models import User
 from app.auth.middleware import require_steward
 from app.auth.middleware import require_auth
+from app.auth.middleware import require_user_id
 
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Optional, List
@@ -101,14 +102,14 @@ def get_transparency_service() -> TransparencyService:
 @router.get("/matches/{match_id}/explanation", response_model=MatchExplanationResponse)
 async def get_match_explanation(
     match_id: str,
-    user_id: str,
+    user_id: str = Depends(require_user_id),
     repo: TransparencyRepository = Depends(get_transparency_repo),
-    service: TransparencyService = Depends(get_transparency_service), _caller: User = Depends(require_auth)
+    service: TransparencyService = Depends(get_transparency_service),
 ):
     """
     Get detailed explanation for a match.
 
-    Returns explanation formatted according to user preferences.
+    Returns explanation formatted according to the caller's own preferences.
     """
     # Get user preferences
     preferences = await repo.get_transparency_preferences(user_id)
@@ -186,14 +187,15 @@ async def get_active_weights(
 @router.post("/weights", response_model=dict)
 async def create_matching_weights(
     request: WeightsRequest,
-    user_id: str,
-    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_steward)
+    _steward: User = Depends(require_steward),
+    user_id: str = Depends(require_user_id),
+    repo: TransparencyRepository = Depends(get_transparency_repo),
 ):
     """
     Create new matching weights configuration.
 
-    Allows communities to tune matching priorities.
-    Weights must sum to 1.0.
+    Requires steward-level trust; the authenticated caller is recorded
+    as created_by. Weights must sum to 1.0.
     """
     import uuid
 
@@ -327,9 +329,15 @@ async def get_bias_report(
 @router.get("/preferences/{user_id}", response_model=dict)
 async def get_transparency_preferences(
     user_id: str,
-    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
+    caller_id: str = Depends(require_user_id),
+    repo: TransparencyRepository = Depends(get_transparency_repo),
 ):
-    """Get user transparency preferences"""
+    """Get the caller's transparency preferences"""
+    if user_id != caller_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only view your own transparency preferences"
+        )
     prefs = await repo.get_transparency_preferences(user_id)
     return prefs.to_dict()
 
@@ -338,9 +346,15 @@ async def get_transparency_preferences(
 async def update_transparency_preferences(
     user_id: str,
     request: PreferencesRequest,
-    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
+    caller_id: str = Depends(require_user_id),
+    repo: TransparencyRepository = Depends(get_transparency_repo),
 ):
-    """Update user transparency preferences"""
+    """Update the caller's transparency preferences"""
+    if user_id != caller_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only update your own transparency preferences"
+        )
     prefs = TransparencyPreferences(
         user_id=user_id,
         detail_level=DetailLevel(request.detail_level),
