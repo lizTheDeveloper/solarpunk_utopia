@@ -166,10 +166,23 @@ async def trigger_quick_wipe(
     """
     try:
         wipe_log = service.trigger_quick_wipe(user_id, request.confirmed)
+        if wipe_log.data_types_not_wiped:
+            return {
+                "success": False,
+                "message": (
+                    "Wipe incomplete - the following data was NOT wiped: "
+                    f"{', '.join(wipe_log.data_types_not_wiped)}. "
+                    "Investigate immediately."
+                ),
+                "wiped": wipe_log.data_types_wiped,
+                "not_wiped": wipe_log.data_types_not_wiped,
+                "recovery_possible": wipe_log.recovery_possible
+            }
         return {
             "success": True,
             "message": "Data wiped successfully",
             "wiped": wipe_log.data_types_wiped,
+            "not_wiped": wipe_log.data_types_not_wiped,
             "recovery_possible": wipe_log.recovery_possible
         }
     except ValueError as e:
@@ -417,6 +430,7 @@ async def get_panic_status(
                 "trigger": log.trigger,
                 "wiped_at": log.wiped_at.isoformat(),
                 "data_types_wiped": log.data_types_wiped,
+                "data_types_not_wiped": log.data_types_not_wiped,
                 "recovery_possible": log.recovery_possible
             }
             for log in status["wipe_history"]

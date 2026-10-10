@@ -110,9 +110,19 @@ class PanicRepository:
                 trigger TEXT NOT NULL,
                 wiped_at TEXT NOT NULL,
                 data_types_wiped_json TEXT NOT NULL,
+                data_types_not_wiped_json TEXT,
                 recovery_possible INTEGER DEFAULT 1
             )
         """)
+
+        # Compatibility: databases created before data_types_not_wiped existed
+        try:
+            cursor.execute(
+                "ALTER TABLE wipe_logs ADD COLUMN data_types_not_wiped_json TEXT"
+            )
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e).lower():
+                raise
 
         # Indexes
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_burn_notices_user ON burn_notices(user_id)")
@@ -530,9 +540,11 @@ class PanicRepository:
         user_id: str,
         trigger: str,
         data_types_wiped: List[str],
+        data_types_not_wiped: Optional[List[str]] = None,
         recovery_possible: bool = True
     ) -> WipeLog:
         """Log a data wipe event."""
+        data_types_not_wiped = data_types_not_wiped or []
         log_id = f"wipe-log-{uuid.uuid4()}"
         wiped_at = datetime.now(UTC)
 
@@ -541,14 +553,16 @@ class PanicRepository:
 
         cursor.execute("""
             INSERT INTO wipe_logs
-            (id, user_id, trigger, wiped_at, data_types_wiped_json, recovery_possible)
-            VALUES (?, ?, ?, ?, ?, ?)
+            (id, user_id, trigger, wiped_at, data_types_wiped_json,
+             data_types_not_wiped_json, recovery_possible)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (
             log_id,
             user_id,
             trigger,
             wiped_at.isoformat(),
             json.dumps(data_types_wiped),
+            json.dumps(data_types_not_wiped),
             int(recovery_possible)
         ))
 
@@ -561,6 +575,7 @@ class PanicRepository:
             trigger=trigger,
             wiped_at=wiped_at,
             data_types_wiped=data_types_wiped,
+            data_types_not_wiped=data_types_not_wiped,
             recovery_possible=recovery_possible,
         )
 
@@ -570,7 +585,8 @@ class PanicRepository:
         cursor = conn.cursor()
 
         cursor.execute("""
-            SELECT id, user_id, trigger, wiped_at, data_types_wiped_json, recovery_possible
+            SELECT id, user_id, trigger, wiped_at, data_types_wiped_json,
+                   data_types_not_wiped_json, recovery_possible
             FROM wipe_logs WHERE user_id = ? ORDER BY wiped_at DESC
         """, (user_id,))
 
@@ -583,5 +599,6 @@ class PanicRepository:
             trigger=row[2],
             wiped_at=datetime.fromisoformat(row[3]),
             data_types_wiped=json.loads(row[4]),
-            recovery_possible=bool(row[5]),
+            data_types_not_wiped=json.loads(row[5]) if row[5] else [],
+            recovery_possible=bool(row[6]),
         ) for row in rows]
