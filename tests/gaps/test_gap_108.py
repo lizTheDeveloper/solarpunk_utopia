@@ -1,0 +1,180 @@
+"""GAP-108: No Auto-Lock on Inactivity (SAFETY-05) - backend half.
+
+The frontend locks the UI after 120s of inactivity and the lock screen
+unlocks via a PIN. That PIN must be verified server-side:
+
+  - POST /auth/set-pin   stores the user's PIN (hashed, never plaintext)
+  - POST /auth/verify-pin returns 200 for the user's stored PIN,
+    401 for a wrong PIN, 400 if the user has no PIN set,
+    401 if not authenticated
+
+Drive through the public FastAPI interface with a temp database.
+"""
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+MIGRATIONS_DIR = REPO_ROOT / "app" / "database" / "migrations"
+
+USERS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE,
+    created_at TEXT NOT NULL,
+    last_login TEXT,
+    settings TEXT DEFAULT '{}'
+);
+"""
+
+SESSIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    token TEXT UNIQUE NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+"""
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """TestClient over the real app with a temp database (post-migration schema)."""
+    db_path = tmp_path / "gap108.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(USERS_SCHEMA)
+    conn.executescript(SESSIONS_SCHEMA)
+    # Apply the real GAP-108 migration that adds pin_hash to users
+    migration = MIGRATIONS_DIR / "018_add_user_pin.sql"
+    conn.executescript(migration.read_text())
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("DB_PATH", str(db_path))
+    monkeypatch.chdir(tmp_path)
+    from app.main import app
+
+    return TestClient(app)
+
+
+def _register(client: TestClient, name: str) -> str:
+    resp = client.post("/auth/register", json={"name": name})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["token"]
+
+
+def _csrf(client: TestClient) -> str:
+    resp = client.post("/auth/csrf-token")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["csrf_token"]
+
+
+def _headers(token: str, csrf: str) -> dict:
+    return {"Authorization": f"Bearer {token}", "X-CSRF-Token": csrf}
+
+
+def test_verify_pin_success_and_wrong_pin(client):
+    """200 for the user's stored PIN, 401 for a wrong PIN."""
+    token = _register(client, "ada")
+    csrf = _csrf(client)
+
+    set_resp = client.post(
+        "/auth/set-pin", json={"pin": "1234"}, headers=_headers(token, csrf)
+    )
+    assert set_resp.status_code == 200, set_resp.text
+
+    ok = client.post(
+        "/auth/verify-pin", json={"pin": "1234"}, headers=_headers(token, csrf)
+    )
+    assert ok.status_code == 200, ok.text
+
+    wrong = client.post(
+        "/auth/verify-pin", json={"pin": "9999"}, headers=_headers(token, csrf)
+    )
+    assert wrong.status_code == 401, wrong.text
+
+
+def test_verify_pin_requires_authentication(client):
+    """No session token -> 401, even with a valid PIN format.
+
+    (CSRF is satisfied so the request reaches the auth layer, where it must
+    be rejected; the CSRF layer separately rejects tokenless POSTs with 403.)
+    """
+    _register(client, "ada")
+    csrf = _csrf(client)
+    resp = client.post("/auth/verify-pin", json={"pin": "1234"},
+                       headers={"X-CSRF-Token": csrf})
+    assert resp.status_code == 401, resp.text
+
+
+def test_verify_pin_without_pin_set_is_400(client):
+    """A user who never set a PIN cannot verify one (honest 400, not a fake 200)."""
+    token = _register(client, "bob")
+    csrf = _csrf(client)
+    resp = client.post(
+        "/auth/verify-pin", json={"pin": "1234"}, headers=_headers(token, csrf)
+    )
+    assert resp.status_code == 400, resp.text
+
+
+def test_pin_is_per_user(client):
+    """User B cannot verify using user A's PIN."""
+    ada_token = _register(client, "ada")
+    bob_token = _register(client, "bob")
+    csrf = _csrf(client)
+
+    set_resp = client.post(
+        "/auth/set-pin", json={"pin": "1234"}, headers=_headers(ada_token, csrf)
+    )
+    assert set_resp.status_code == 200, set_resp.text
+
+    resp = client.post(
+        "/auth/verify-pin", json={"pin": "1234"}, headers=_headers(bob_token, csrf)
+    )
+    assert resp.status_code == 400, (
+        f"bob has no PIN of his own; expected 400, got {resp.status_code}: {resp.text}"
+    )
+
+
+def test_pin_not_stored_in_plaintext(client, tmp_path):
+    """The database must hold a salted hash, never the raw PIN."""
+    token = _register(client, "ada")
+    csrf = _csrf(client)
+    resp = client.post(
+        "/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf)
+    )
+    assert resp.status_code == 200, resp.text
+
+    conn = sqlite3.connect(tmp_path / "gap108.db")
+    row = conn.execute(
+        "SELECT pin_hash FROM users WHERE name = ?", ("ada",)
+    ).fetchone()
+    conn.close()
+
+    assert row is not None and row[0], "pin_hash column was not populated"
+    stored = row[0]
+    assert "4321" not in stored, "raw PIN stored in database"
+    # stored format: iterations$salt$hash (hex-encoded salt and digest)
+    parts = stored.split("$")
+    assert len(parts) == 3, f"unexpected pin_hash format: {stored!r}"
+    assert parts[0].isdigit()
+    int(parts[1], 16)
+    int(parts[2], 16)
+
+
+def test_set_pin_rejects_invalid_format(client):
+    """PINs are 4-8 digits; anything else is rejected with 422."""
+    token = _register(client, "ada")
+    csrf = _csrf(client)
+    for bad in ("12", "123456789", "abcd", ""):
+        resp = client.post(
+            "/auth/set-pin", json={"pin": bad}, headers=_headers(token, csrf)
+        )
+        assert resp.status_code == 422, f"pin={bad!r}: {resp.status_code} {resp.text}"

@@ -6,6 +6,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
+import { securityManager } from '../services/securityManager';
 
 interface User {
   id: string;
@@ -34,6 +35,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const isAuthenticated = !!user && !!token;
 
   // Load auth from localStorage on mount
   useEffect(() => {
@@ -63,6 +65,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     loadAuth();
   }, []);
+
+  // GAP-108: track inactivity and auto-lock while authenticated.
+  // The app only locks once the user has a PIN on file (otherwise the
+  // user would be locked out with no way to unlock).
+  useEffect(() => {
+    if (loading) return;
+    if (!isAuthenticated) {
+      securityManager.stop();
+      return;
+    }
+
+    let cancelled = false;
+    securityManager
+      .fetchPinStatus()
+      .then((pinSet) => {
+        if (!cancelled) securityManager.setPinConfigured(pinSet);
+      })
+      .catch(() => {
+        if (!cancelled) securityManager.setPinConfigured(false);
+      });
+    securityManager.start();
+
+    return () => {
+      cancelled = true;
+      securityManager.stop();
+    };
+  }, [isAuthenticated, loading]);
 
   const login = async (name: string) => {
     try {
@@ -94,7 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     login,
     logout,
-    isAuthenticated: !!user && !!token,
+    isAuthenticated,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

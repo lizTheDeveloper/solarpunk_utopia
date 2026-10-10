@@ -12,6 +12,7 @@ from typing import Optional
 import json
 
 from .models import User, UserCreate, Session, LoginResponse
+from .pin import hash_pin, verify_stored_pin
 from app.database.db import get_db
 
 
@@ -189,6 +190,48 @@ class AuthService:
             return {}
 
         return json.loads(row[0])
+
+    async def set_pin(self, user_id: str, pin: str) -> bool:
+        """Store the user's PIN (salted PBKDF2 hash, never plaintext)."""
+        db = await get_db()
+
+        await db.execute(
+            "UPDATE users SET pin_hash = ? WHERE id = ?",
+            (hash_pin(pin), user_id)
+        )
+        await db.commit()
+
+        return True
+
+    async def verify_pin(self, user_id: str, pin: str) -> Optional[bool]:
+        """Check a PIN against the user's stored hash.
+
+        Returns None if the user has no PIN set, else True/False.
+        """
+        db = await get_db()
+
+        cursor = await db.execute(
+            "SELECT pin_hash FROM users WHERE id = ?",
+            (user_id,)
+        )
+        row = await cursor.fetchone()
+
+        if not row or not row[0]:
+            return None
+
+        return verify_stored_pin(row[0], pin)
+
+    async def has_pin(self, user_id: str) -> bool:
+        """Whether the user has set a PIN (for UI hints)."""
+        db = await get_db()
+
+        cursor = await db.execute(
+            "SELECT pin_hash FROM users WHERE id = ?",
+            (user_id,)
+        )
+        row = await cursor.fetchone()
+
+        return bool(row and row[0])
 
     async def _create_session(self, user_id: str) -> Session:
         """Create a new session for user"""

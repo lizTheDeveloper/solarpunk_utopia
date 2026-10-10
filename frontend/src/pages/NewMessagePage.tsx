@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSendMessage } from '@/hooks/useMessages';
+import { securityManager } from '@/services/securityManager';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
 import { ArrowLeft, Send } from 'lucide-react';
@@ -19,6 +20,13 @@ export function NewMessagePage() {
 
     if (!recipientId.trim() || !messageText.trim()) {
       setError('Please fill in all fields');
+      return;
+    }
+
+    // GAP-108: sending a message is a sensitive action; block it while locked
+    const allowed = await securityManager.checkSensitiveAction('send_message');
+    if (!allowed) {
+      setError('App is locked. Unlock with your PIN to send messages.');
       return;
     }
 
