@@ -13,6 +13,7 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
+import { useMyCells } from '../hooks/useCells';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { Loading } from '../components/Loading';
@@ -57,6 +58,10 @@ const ALERT_TYPES = ['ice_raid', 'checkpoint', 'detention', 'workplace_raid', 't
 
 const RapidResponsePage: React.FC = () => {
   const { user, token } = useAuth();
+  const { data: myCells, isLoading: cellsLoading, error: cellsError } = useMyCells();
+  // The user's primary cell (rapid response is organized per cell).
+  // null while loading or when the user belongs to no cell.
+  const myCell = myCells && myCells.length > 0 ? myCells[0] : null;
   const [activeAlerts, setActiveAlerts] = useState<Alert[]>([]);
   const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
   const [responders, setResponders] = useState<Responder[]>([]);
@@ -86,7 +91,7 @@ const RapidResponsePage: React.FC = () => {
     loadActiveAlerts();
     const interval = setInterval(loadActiveAlerts, 10000); // Refresh every 10 seconds
     return () => clearInterval(interval);
-  }, [user]);
+  }, [user, myCell?.id, cellsLoading, cellsError]);
 
   // Load alert details when selected
   useEffect(() => {
@@ -97,12 +102,22 @@ const RapidResponsePage: React.FC = () => {
 
   const loadActiveAlerts = async () => {
     if (!user) return;
+    if (cellsLoading) return;
+
+    if (cellsError) {
+      setError('Could not load your cell, so rapid response alerts are unavailable.');
+      setLoading(false);
+      return;
+    }
+
+    if (!myCell) {
+      // Honest no-cell state: no cell, no alerts to load.
+      setLoading(false);
+      return;
+    }
 
     try {
-      // TODO: Get user's actual cell_id
-      const cellId = 'cell-001';
-
-      const response = await fetch(`/api/rapid-response/alerts/active/${cellId}`, {
+      const response = await fetch(`/api/rapid-response/alerts/active/${myCell.id}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -146,10 +161,12 @@ const RapidResponsePage: React.FC = () => {
   const triggerAlert = async () => {
     if (!user || !confirmTrigger) return;
 
-    try {
-      // TODO: Get user's actual cell_id
-      const cellId = 'cell-001';
+    if (!myCell) {
+      toast.error('You are not a member of a cell yet. Join a cell before triggering a rapid response.');
+      return;
+    }
 
+    try {
       const response = await fetch('/api/rapid-response/alerts/trigger', {
         method: 'POST',
         headers: {
@@ -159,7 +176,7 @@ const RapidResponsePage: React.FC = () => {
         body: JSON.stringify({
           alert_type: alertType,
           alert_level: alertLevel,
-          cell_id: cellId,
+          cell_id: myCell.id,
           location_hint: locationHint,
           description: description,
           people_affected: peopleAffected ? parseInt(peopleAffected) : null,
@@ -320,11 +337,23 @@ const RapidResponsePage: React.FC = () => {
 
       {error && <ErrorMessage message={error} />}
 
+      {/* No-cell state: rapid response is organized per cell */}
+      {!cellsLoading && !cellsError && !myCell && (
+        <Card className="mb-8">
+          <p className="text-gray-700 text-center py-4">
+            Rapid response is organized by cell. You are not a member of a
+            cell yet, so there are no alerts to show and you cannot trigger
+            one. Join a cell from the Cells page to take part.
+          </p>
+        </Card>
+      )}
+
       {/* BIG RED BUTTON */}
       <div className="mb-8 flex justify-center">
         <button
           onClick={() => setShowTriggerModal(true)}
-          className="bg-red-600 hover:bg-red-700 text-white font-bold py-8 px-16 rounded-lg text-2xl shadow-2xl transform transition hover:scale-105 active:scale-95 border-4 border-red-800"
+          disabled={!myCell}
+          className="bg-red-600 hover:bg-red-700 text-white font-bold py-8 px-16 rounded-lg text-2xl shadow-2xl transform transition hover:scale-105 active:scale-95 border-4 border-red-800 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100"
         >
           🚨 EMERGENCY ALERT 🚨
         </button>
@@ -571,7 +600,7 @@ const RapidResponsePage: React.FC = () => {
               </Button>
               <Button
                 onClick={triggerAlert}
-                disabled={!locationHint || !description || !confirmTrigger}
+                disabled={!myCell || !locationHint || !description || !confirmTrigger}
                 className="flex-1 bg-red-600 hover:bg-red-700"
               >
                 TRIGGER ALERT
