@@ -131,6 +131,29 @@ class DownloadRepository:
         return [await DownloadRepository._row_to_download(row) for row in rows]
 
     @staticmethod
+    async def get_all_downloads(limit: int = 100) -> List[FileDownloadStatus]:
+        """
+        Get all downloads regardless of status (active, completed, failed).
+
+        Args:
+            limit: Maximum number of downloads to return
+
+        Returns:
+            List of FileDownloadStatus
+        """
+        db = await get_db()
+
+        cursor = await db.execute("""
+            SELECT * FROM downloads
+            ORDER BY started_at DESC
+            LIMIT ?
+        """, (limit,))
+
+        rows = await cursor.fetchall()
+
+        return [await DownloadRepository._row_to_download(row) for row in rows]
+
+    @staticmethod
     async def update(download: FileDownloadStatus) -> None:
         """
         Update download status.
