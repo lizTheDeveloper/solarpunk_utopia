@@ -7,11 +7,13 @@ somebody else's whim or to someone else's ignorance."
 Respecting silence IS respecting voice.
 """
 
+import os
 import uuid
 from typing import Dict, List, Optional
 from datetime import datetime, timedelta
 
 from app.database.governance_repository import GovernanceRepository
+from app.database.db import DB_PATH
 from app.models.governance import (
     VoteSession,
     VoteOutreach,
@@ -45,9 +47,8 @@ class GovernanceService:
         Returns:
             Created vote session
         """
-        # Get current cell members as eligible voters
-        # TODO: This should query the cells/members system
-        # For now, we'll require eligible_voters to be passed in or use a default
+        # Eligible voters are the cell's active members, read from the
+        # same database the cells API writes memberships to.
         eligible_voters = await self._get_cell_members(cell_id)
 
         session = VoteSession(
@@ -241,7 +242,15 @@ class GovernanceService:
 
 
 # Dependency injection helper
-def get_governance_service(db_path: str = "app/data/commune.db") -> GovernanceService:
-    """Get governance service instance"""
+def get_governance_service(db_path: Optional[str] = None) -> GovernanceService:
+    """Get governance service instance.
+
+    Uses the same database as the rest of the app: the DB_PATH environment
+    variable when set (as app.database.db.get_db does), otherwise the
+    app's standard data file. That is the database the cells API writes
+    cell_memberships rows into, so eligible voters are real cell members.
+    """
+    if db_path is None:
+        db_path = os.environ.get("DB_PATH") or str(DB_PATH)
     repo = GovernanceRepository(db_path)
     return GovernanceService(repo)

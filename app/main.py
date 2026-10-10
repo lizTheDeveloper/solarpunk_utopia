@@ -65,6 +65,7 @@ from .api.language_justice import router as language_justice_router
 from .api.care_outreach import router as care_outreach_router
 from .api.mycelial_health import router as mycelial_health_router
 from .api.group_formation import router as group_formation_router
+from .api.governance import router as governance_router
 from .api.fork_rights import router as fork_rights_router
 from .api.security_status import router as security_status_router
 from .api.mourning import router as mourning_router
@@ -290,6 +291,7 @@ app.include_router(mycelial_strike_router)
 app.include_router(knowledge_osmosis_router)
 app.include_router(mycelial_health_router)
 app.include_router(group_formation_router)
+app.include_router(governance_router)
 app.include_router(algorithmic_transparency_router)
 app.include_router(temporal_justice_router)
 app.include_router(accessibility_router)
