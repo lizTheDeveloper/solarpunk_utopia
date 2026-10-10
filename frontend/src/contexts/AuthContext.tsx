@@ -21,7 +21,8 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   loading: boolean;
-  login: (name: string) => Promise<void>;
+  login: (name: string, password: string) => Promise<void>;
+  register: (name: string, password: string) => Promise<void>;
   logout: () => void;
   isAuthenticated: boolean;
 }
@@ -93,21 +94,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [isAuthenticated, loading]);
 
-  const login = async (name: string) => {
-    try {
-      const response = await axios.post('/auth/register', { name });
-      const { user: newUser, token: newToken } = response.data;
+  const startSession = (data: { user: User; token: string }) => {
+    setUser(data.user);
+    setToken(data.token);
+    localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
+  };
 
-      setUser(newUser);
-      setToken(newToken);
+  // Sign in to an existing account (name + password)
+  const login = async (name: string, password: string) => {
+    const response = await axios.post('/auth/login', { name, password });
+    startSession(response.data);
+  };
 
-      // Persist to localStorage
-      localStorage.setItem(AUTH_TOKEN_KEY, newToken);
-      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(newUser));
-    } catch (error) {
-      console.error('Login failed:', error);
-      throw error;
-    }
+  // Create a new account; an existing name is refused (409)
+  const register = async (name: string, password: string) => {
+    const response = await axios.post('/auth/register', { name, password });
+    startSession(response.data);
   };
 
   const logout = () => {
@@ -122,6 +125,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     token,
     loading,
     login,
+    register,
     logout,
     isAuthenticated,
   };

@@ -52,8 +52,8 @@ def client(tmp_path, monkeypatch):
     conn.executescript(USERS_SCHEMA)
     conn.executescript(SESSIONS_SCHEMA)
     # Apply the real GAP-108 migration that adds pin_hash to users
-    migration = MIGRATIONS_DIR / "018_add_user_pin.sql"
-    conn.executescript(migration.read_text())
+    for name in ("018_add_user_pin.sql", "019_add_user_password.sql"):
+        conn.executescript((MIGRATIONS_DIR / name).read_text())
     conn.commit()
     conn.close()
 
@@ -65,9 +65,23 @@ def client(tmp_path, monkeypatch):
 
 
 def _register(client: TestClient, name: str) -> str:
-    resp = client.post("/auth/register", json={"name": name})
-    assert resp.status_code == 200, resp.text
-    return resp.json()["token"]
+    """A session for this person: registers once, then logs in with the password."""
+    from tests.conftest import register_user
+    return register_user(client, name)
+
+
+def _stolen_session(name: str) -> str:
+    """A session that did NOT come from a password login (e.g. a token lifted
+    off an unlocked device). Password logins reset the PIN lockout by design,
+    so lockout behaviour is tested against sessions like this one."""
+    import os, sqlite3, secrets
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    uid = conn.execute("SELECT id FROM users WHERE name = ?", (name,)).fetchone()[0]
+    tok = secrets.token_urlsafe(16)
+    conn.execute("INSERT INTO sessions (id, user_id, token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+                 (tok, uid, tok, "2099-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"))
+    conn.commit(); conn.close()
+    return tok
 
 
 def _csrf(client: TestClient) -> str:
@@ -231,7 +245,7 @@ def test_lockout_survives_a_new_session(client):
     for _ in range(5):
         client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
 
-    fresh = _register(client, "persistent")  # name-based re-login (until password auth lands)
+    fresh = _stolen_session("persistent")  # a new session that is not a password login
     r = client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf))
     assert r.status_code == 401, "PIN stays locked until a full re-authentication resets it"
 
@@ -262,7 +276,7 @@ def test_parallel_guesses_cannot_exceed_the_limit(tmp_path, monkeypatch, client)
     count = conn.execute("SELECT pin_failed_attempts FROM users WHERE name='racer'").fetchone()[0]
     conn.close()
     assert count >= 5
-    fresh = _register(client, "racer")
+    fresh = _stolen_session("racer")
     assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf)).status_code == 401
 
 
@@ -276,11 +290,11 @@ def test_lockout_expires_so_nobody_can_be_locked_out_forever(client):
             client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
 
         clock.move_to("2026-10-10 12:10:00")
-        t2 = _register(client, "expiring")
+        t2 = _stolen_session("expiring")
         assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(t2, csrf)).status_code == 401
 
         clock.move_to("2026-10-10 12:16:00")
-        t3 = _register(client, "expiring")
+        t3 = _stolen_session("expiring")
         assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(t3, csrf)).status_code == 200
 
 
@@ -319,12 +333,12 @@ def test_lockouts_escalate_until_a_correct_pin(client):
         client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(tok, csrf))
 
         def fail_five():
-            t = _register(client, name)
+            t = _stolen_session(name)
             for _ in range(5):
                 client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(t, csrf))
 
         def correct_pin_works():
-            t = _register(client, name)
+            t = _stolen_session(name)
             return client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(t, csrf)).status_code == 200
 
         fail_five()                                   # lockout 1: 15 min
@@ -349,7 +363,7 @@ def test_interrupted_lockout_still_expires(client):
 
         assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf)).status_code == 401
         clock.tick(16 * 60)
-        fresh = _register(client, "crashed")  # the healed lockout revoked the old session
+        fresh = _stolen_session("crashed")  # the healed lockout revoked the old session
         assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf)).status_code == 200
 
 
@@ -368,3 +382,16 @@ def test_healed_lockout_is_a_full_lockout(client):
     lockouts, until = conn.execute("SELECT pin_lockouts, pin_locked_until FROM users WHERE name='healfull'").fetchone()
     conn.close()
     assert lockouts == 3 and until is not None, "healed lockout must escalate (3rd lockout = 1h)"
+
+
+
+def test_full_password_login_resets_the_pin_lockout(client):
+    """design.md T5: proving identity with the password clears the PIN lock."""
+    from tests.conftest import TEST_PASSWORD
+    token = _register(client, "reset-by-login")
+    csrf = _csrf(client)
+    client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf))
+    for _ in range(5):
+        client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
+    fresh = client.post("/auth/login", json={"name": "reset-by-login", "password": TEST_PASSWORD}).json()["token"]
+    assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf)).status_code == 200
