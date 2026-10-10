@@ -293,7 +293,7 @@ class SyncOrchestrator:
 
         except Exception as e:
             logger.error(f"Failed to get local forwarding bundles: {e}")
-            return []
+            raise
 
     async def _store_bundles_locally(self, bundles: List[Dict[str, Any]]):
         """
