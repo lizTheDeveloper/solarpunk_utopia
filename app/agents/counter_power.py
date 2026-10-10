@@ -18,16 +18,11 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 
 from .framework import BaseAgent, AgentConfig, Proposal, ProposalType
-from app.models.care_outreach import DetectionReason
 
 
 logger = logging.getLogger(__name__)
 
 AGENT_VERSION = "1.0.0"
-
-# Saboteur detection thresholds (GAP-132)
-SABOTEUR_BLOCKING_THRESHOLD = 0.7  # >70% of votes are blocks
-SABOTEUR_MIN_VOTES = 3  # don't flag someone on a tiny sample
 
 
 class CounterPowerAgent(BaseAgent):
@@ -47,7 +42,6 @@ class CounterPowerAgent(BaseAgent):
         db_client: Optional[Any] = None,
         bundle_publisher: Optional[Any] = None,
         llm_client: Optional[Any] = None,
-        care_outreach_service: Optional[Any] = None,
     ):
         super().__init__(
             agent_name="counter-power",
@@ -56,9 +50,6 @@ class CounterPowerAgent(BaseAgent):
             bundle_publisher=bundle_publisher,
             llm_client=llm_client,
         )
-        # GAP-132: when detection flags someone, they don't get banned -
-        # they get a friend (saboteur conversion through care).
-        self.care_outreach_service = care_outreach_service
 
     async def analyze(self) -> List[Proposal]:
         """
@@ -98,12 +89,6 @@ class CounterPowerAgent(BaseAgent):
                 "blocking_rate": saboteur["blocking_rate"],
             })
             proposals.append(proposal)
-
-            # GAP-132: a flagged member is not banned - they get a friend.
-            # Route every detection through the care outreach service so an
-            # ACTIVE OutreachAssignment exists (the service returns the
-            # existing assignment if one is already active).
-            self._flag_saboteur_for_care(saboteur)
 
         return proposals
 
@@ -295,92 +280,22 @@ class CounterPowerAgent(BaseAgent):
         """
         Detect members who repeatedly block without explanation.
 
-        Queries real governance voting records (vote_sessions) and flags
-        users whose blocking ("no") votes exceed SABOTEUR_BLOCKING_THRESHOLD
-        of their total votes, once a minimum sample size is reached.
-
         Returns:
-            List of saboteur data (empty when no voting data is available)
+            List of saboteur data
         """
-        vote_records = await self._get_vote_records()
-        if not vote_records:
-            return []
+        # TODO: Query voting/blocking patterns
+        # For now, return mock data
 
-        per_user: Dict[str, Dict[str, int]] = {}
-        for record in vote_records:
-            stats = per_user.setdefault(
-                record["user_id"], {"total_votes": 0, "blocks": 0}
-            )
-            stats["total_votes"] += 1
-            if record["choice"] == "no":
-                stats["blocks"] += 1
-
-        saboteurs = []
-        for user_id, stats in per_user.items():
-            if stats["total_votes"] < SABOTEUR_MIN_VOTES:
-                continue
-            blocking_rate = stats["blocks"] / stats["total_votes"]
-            if blocking_rate > SABOTEUR_BLOCKING_THRESHOLD:
-                saboteurs.append({
-                    "user_id": user_id,
-                    "total_blocks": stats["blocks"],
-                    "total_votes": stats["total_votes"],
-                    "blocking_rate": blocking_rate,
-                    "pattern": "obstruction",
-                })
-
-        logger.info(f"Detected {len(saboteurs)} obstruction patterns")
-        return saboteurs
-
-    async def _get_vote_records(self) -> List[Dict[str, Any]]:
-        """
-        Get governance vote records via the database client.
-
-        Returns:
-            List of {session_id, proposal_id, user_id, choice} records,
-            or an empty list when the client cannot provide voting data.
-        """
-        if self.db_client is None:
-            from ..clients.vf_client import VFClient
-            self.db_client = VFClient()
-
-        if not hasattr(self.db_client, "get_votes"):
-            logger.warning("db_client cannot provide vote data; skipping saboteur detection")
-            return []
-
-        try:
-            return await self.db_client.get_votes()
-        except Exception as e:
-            logger.error(f"Error querying voting patterns: {e}", exc_info=True)
-            return []
-
-    def _flag_saboteur_for_care(self, saboteur: Dict[str, Any]) -> None:
-        """
-        Flag a detected saboteur for care outreach (GAP-132).
-
-        Detection is not condemnation - a flagged member is assigned a care
-        volunteer instead of being punished.  If no care volunteer is
-        available, the outreach service raises; that is an operational gap
-        that must be surfaced, not silently swallowed.
-        """
-        if self.care_outreach_service is None:
-            return
-
-        user_id = saboteur["user_id"]
-        try:
-            self.care_outreach_service.flag_for_outreach(
-                user_id,
-                reason=DetectionReason.COORDINATED_DISRUPTION,
-                details=(
-                    f"Obstruction pattern: blocked {saboteur['total_blocks']} of "
-                    f"{saboteur['total_votes']} votes "
-                    f"({saboteur['blocking_rate'] * 100:.0f}% blocking rate)"
-                ),
-            )
-        except ValueError as e:
-            logger.error(f"Care outreach unavailable for {user_id}: {e}")
-        except Exception as e:
-            logger.error(f"Care outreach failed for {user_id}: {e}", exc_info=True)
+        return [
+            {
+                "user_id": "user:blocker",
+                "total_blocks": 15,
+                "total_votes": 20,
+                "blocking_rate": 0.75,  # 75% of votes are blocks
+                "blocks_with_explanation": 2,
+                "pattern": "obstruction",
+            },
+        ]
 
     async def _create_centralization_warning(
         self,

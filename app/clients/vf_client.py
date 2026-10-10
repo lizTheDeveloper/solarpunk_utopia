@@ -17,7 +17,6 @@ relative imports inside the node keep working unchanged.
 import importlib.machinery
 import importlib.util
 import os
-import json
 import sqlite3
 import logging
 import sys
@@ -492,58 +491,6 @@ class VFClient:
             logger.warning(f"agent_skills store unavailable: {e}")
             return []
         return [row["skill"] for row in rows]
-
-    async def get_votes(self) -> List[Dict[str, Any]]:
-        """
-        Get governance vote records (GAP-132).
-
-        Vote sessions live in the main app database (migration 004), not
-        the ValueFlows database.  This method reads them through the same
-        DB_PATH convention the rest of the app uses, flattening each
-        session's ``votes`` JSON object ({user_id: choice}) into one
-        record per cast vote.
-
-        Returns:
-            List of {"session_id", "proposal_id", "user_id", "choice"}
-            records.  Empty when the main database or the vote_sessions
-            table is unavailable - no voting data, never fabricated.
-        """
-        main_db_path = os.environ.get("DB_PATH")
-        if not main_db_path:
-            from app.database.db import DB_PATH
-            main_db_path = str(DB_PATH)
-
-        if not os.path.exists(main_db_path):
-            logger.info(f"Main database {main_db_path} not available; no voting data")
-            return []
-
-        conn = sqlite3.connect(main_db_path, check_same_thread=False)
-        try:
-            try:
-                rows = conn.execute(
-                    "SELECT id, proposal_id, votes FROM vote_sessions"
-                ).fetchall()
-            except sqlite3.OperationalError as e:
-                logger.warning(f"vote_sessions table unavailable: {e}")
-                return []
-        finally:
-            conn.close()
-
-        votes: List[Dict[str, Any]] = []
-        for session_id, proposal_id, votes_json in rows:
-            try:
-                vote_map = json.loads(votes_json or "{}")
-            except json.JSONDecodeError:
-                logger.warning(f"Malformed votes JSON in session {session_id}; skipping")
-                continue
-            for user_id, choice in vote_map.items():
-                votes.append({
-                    "session_id": session_id,
-                    "proposal_id": proposal_id,
-                    "user_id": user_id,
-                    "choice": choice,
-                })
-        return votes
 
     async def get_matches(
         self,
