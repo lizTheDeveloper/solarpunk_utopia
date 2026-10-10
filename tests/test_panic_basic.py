@@ -78,8 +78,9 @@ async def test_basic_panic_features():
         assert notice.reason == "manual_trigger", "Burn notice should have correct reason"
         print(f"   ✓ Burn notice created: {notice.id}")
 
-        success = await service.resolve_burn_notice(user_id_4, notice.id)
-        assert success is True, "Should resolve burn notice"
+        resolved, all_clear_sent = await service.resolve_burn_notice(user_id_4, notice.id)
+        assert resolved is True, "Should resolve burn notice"
+        assert isinstance(all_clear_sent, bool), "resolve must report whether the all clear propagated"
         print("   ✓ Burn notice resolved")
 
         # Test 6: Seed Phrase

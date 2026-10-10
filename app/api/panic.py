@@ -305,13 +305,22 @@ async def resolve_burn_notice(
     Sends "all clear" message to network.
     Requires re-authentication.
     """
-    success = await service.resolve_burn_notice(user_id, request.notice_id)
-    if not success:
+    resolved, all_clear_sent = await service.resolve_burn_notice(user_id, request.notice_id)
+    if not resolved:
         raise HTTPException(status_code=404, detail="Burn notice not found")
+
+    if all_clear_sent:
+        message = "Burn notice resolved, trust restored, all clear sent to network"
+    else:
+        message = (
+            "Burn notice resolved locally, but the all clear was NOT sent to "
+            "the network (no DTN path available). It must be retried."
+        )
 
     return {
         "success": True,
-        "message": "Burn notice resolved, trust restored, all clear sent to network"
+        "message": message,
+        "all_clear_sent": all_clear_sent
     }
 
 

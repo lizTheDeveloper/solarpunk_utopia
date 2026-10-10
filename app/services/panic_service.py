@@ -258,27 +258,37 @@ class PanicService:
         self.repo.update_burn_notice_status(notice_id, BurnNoticeStatus.SENT)
         return True
 
-    async def resolve_burn_notice(self, user_id: str, notice_id: str) -> bool:
+    async def resolve_burn_notice(self, user_id: str, notice_id: str) -> Tuple[bool, bool]:
         """User confirms they're safe and re-authenticates.
 
         This restores their trust and clears the burn notice.
         Sends "all clear" message to network to restore user's reputation.
+
+        Returns:
+            (resolved, all_clear_propagated) - callers must not claim the
+            network was notified unless all_clear_propagated is True.
         """
         notice = self.repo.get_burn_notice(notice_id)
         if not notice or notice.user_id != user_id:
-            return False
+            return False, False
 
         # Mark as resolved
         self.repo.update_burn_notice_status(notice_id, BurnNoticeStatus.RESOLVED)
 
         # Send "all clear" message to network
-        await self._propagate_all_clear(notice)
+        all_clear_propagated = await self._propagate_all_clear(notice)
+        if not all_clear_propagated:
+            logger.warning(
+                "Burn notice %s for user %s resolved locally but the all "
+                "clear was NOT propagated (no bundle service available)",
+                notice_id, notice.user_id,
+            )
 
         # Note: Trust score restoration is handled automatically by WebOfTrustService
         # when it queries for active burn notices. Resolved notices no longer
         # reduce trust.
 
-        return True
+        return True, all_clear_propagated
 
     async def _propagate_all_clear(self, notice: BurnNotice) -> bool:
         """Propagate "all clear" message to network via DTN.

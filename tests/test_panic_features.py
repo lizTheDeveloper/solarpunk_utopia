@@ -229,8 +229,11 @@ async def test_burn_notice_resolution(panic_service):
     notice = await panic_service.create_burn_notice(user_id, "manual_trigger")
 
     # Resolve it
-    success = await panic_service.resolve_burn_notice(user_id, notice.id)
-    assert success is True
+    resolved, all_clear_propagated = await panic_service.resolve_burn_notice(user_id, notice.id)
+    assert resolved is True
+    # The fixture is wired to a real BundleService, so the all clear is
+    # genuinely propagated
+    assert all_clear_propagated is True
 
     # Check status
     resolved_notice = panic_service.repo.get_burn_notice(notice.id)
