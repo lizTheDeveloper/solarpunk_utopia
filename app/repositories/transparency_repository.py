@@ -5,11 +5,13 @@ Data access layer for algorithmic transparency features.
 """
 
 import logging
+import os
 import sqlite3
 from typing import Optional, List, Dict, Any
 from datetime import datetime, UTC
 import json
 
+from app.database.db import DB_PATH
 from app.models.algorithmic_transparency import (
     MatchExplanation,
     MatchingWeights,
@@ -26,12 +28,17 @@ logger = logging.getLogger(__name__)
 class TransparencyRepository:
     """Repository for algorithmic transparency data"""
 
-    def __init__(self, db_path: str = "commune.db"):
+    def __init__(self, db_path: Optional[str] = None):
+        if db_path is None:
+            # Transparency tables are created by migrations in the main DTN
+            # database (see app/database/migrations/011_add_algorithmic_transparency.sql).
+            # Respect DB_PATH for tests, matching app/database/db.py behavior.
+            db_path = os.environ.get("DB_PATH") or str(DB_PATH)
         self.db_path = db_path
 
     def _get_connection(self) -> sqlite3.Connection:
         """Get database connection"""
-        conn = sqlite3.Connection(self.db_path)
+        conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 

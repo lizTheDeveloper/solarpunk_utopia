@@ -3,11 +3,28 @@
 Mock test for Agent API endpoints using FastAPI TestClient.
 
 Tests the API endpoints without starting an actual server.
+
+Client handshakes exercised here (GAP-42 / GAP-56):
+- State-changing requests must carry a CSRF token from /auth/csrf-token
+  (double-submit cookie pattern).
+- Approving a proposal requires an authenticated session token.
+Since GAP-55, GET /agents returns full agent objects (id/name/config/stats),
+not bare names.
 """
 
+import asyncio
 import sys
 from fastapi.testclient import TestClient
 from app.main import app
+from app.agents import Proposal, ProposalType, approval_tracker
+
+
+def _csrf_headers(client: TestClient) -> dict:
+    """Perform the CSRF double-submit handshake required for state-changing requests."""
+    response = client.post("/auth/csrf-token")
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}"
+    token = response.json()["csrf_token"]
+    return {"X-CSRF-Token": token}
 
 
 def test_list_agents():
@@ -20,10 +37,11 @@ def test_list_agents():
 
     data = response.json()
     assert "agents" in data, "Response should contain 'agents' field"
-    assert "mutual-aid-matchmaker" in data["agents"], "Should include mutual-aid-matchmaker"
+    agent_ids = [agent["id"] for agent in data["agents"]]
+    assert "mutual-aid-matchmaker" in agent_ids, "Should include mutual-aid-matchmaker"
 
     print(f"✓ Found {len(data['agents'])} agents")
-    print(f"✓ Agents: {', '.join(data['agents'])}")
+    print(f"✓ Agents: {', '.join(agent_ids)}")
     return True
 
 
@@ -32,7 +50,11 @@ def test_run_agent():
     print("\n=== Test 2: POST /agents/mutual-aid-matchmaker/run ===")
     client = TestClient(app)
 
-    response = client.post("/agents/mutual-aid-matchmaker/run", json={})
+    response = client.post(
+        "/agents/mutual-aid-matchmaker/run",
+        json={},
+        headers=_csrf_headers(client),
+    )
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
     data = response.json()
@@ -69,7 +91,11 @@ def test_list_proposals():
     client = TestClient(app)
 
     # First run an agent to generate proposals
-    client.post("/agents/mutual-aid-matchmaker/run", json={})
+    client.post(
+        "/agents/mutual-aid-matchmaker/run",
+        json={},
+        headers=_csrf_headers(client),
+    )
 
     # Now list proposals
     response = client.get("/agents/proposals")
@@ -105,22 +131,40 @@ def test_approve_proposal():
     print("\n=== Test 5: POST /agents/proposals/{proposal_id}/approve ===")
     client = TestClient(app)
 
-    # Run agent to generate proposals
-    run_response = client.post("/agents/mutual-aid-matchmaker/run", json={})
-    proposals = run_response.json()["proposals"]
+    # GAP-42: approval requires an authenticated user
+    register_response = client.post("/auth/register", json={"name": "mock-test-approver"})
+    assert register_response.status_code == 200, f"Expected 200, got {register_response.status_code}"
+    session_token = register_response.json()["token"]
+    approver_id = register_response.json()["user"]["id"]
+    auth_headers = {"Authorization": f"Bearer {session_token}"}
 
-    if len(proposals) == 0:
-        print("⚠ No proposals to approve (skipping test)")
-        return True
+    # Store a real pending proposal through the same persistence layer the API uses
+    # (agent-generated proposals depend on live offer/need data, which is not
+    # available in this offline test)
+    proposal = Proposal(
+        agent_name="mutual-aid-matchmaker",
+        proposal_type=ProposalType.MATCH,
+        title="Mock match proposal",
+        explanation="Proposal stored for the approval API test",
+        inputs_used=["bundle:mock-offer", "bundle:mock-need"],
+        constraints=[],
+        data={},
+        requires_approval=[approver_id],
+    )
+    asyncio.run(approval_tracker.store_proposal(proposal))
 
-    proposal = proposals[0]
-    proposal_id = proposal["id"]
-    user_id = proposal["requires_approval"][0] if proposal["requires_approval"] else "test_user"
+    # Find the stored proposal through the public API
+    list_response = client.get("/agents/proposals")
+    assert list_response.status_code == 200, f"Expected 200, got {list_response.status_code}"
+    stored = [p for p in list_response.json()["proposals"] if p["proposal_id"] == proposal.proposal_id]
+    assert stored, "Stored proposal should be listed by GET /agents/proposals"
+    proposal_id = stored[0]["proposal_id"]
 
-    # Approve the proposal
+    # Approve the proposal (CSRF token + auth token required)
     response = client.post(
         f"/agents/proposals/{proposal_id}/approve",
-        json={"user_id": user_id, "approved": True, "reason": "Test approval"}
+        json={"user_id": proposal.requires_approval[0], "approved": True, "reason": "Test approval"},
+        headers={**_csrf_headers(client), **auth_headers},
     )
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
