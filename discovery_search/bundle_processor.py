@@ -154,8 +154,9 @@ class DiscoveryBundleProcessor:
                 f"{response.total_results} results from {response.responder_node_id}"
             )
 
-            # TODO: Store response for query initiator to retrieve
-            # For now, just log it
+            # Store response so the query initiator can retrieve it
+            # (deduplicated on response_id for DTN duplicate delivery)
+            await self.response_builder.store_received_response(response)
 
         except Exception as e:
             logger.error(f"Error processing response bundle: {e}", exc_info=True)

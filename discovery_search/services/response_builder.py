@@ -120,7 +120,7 @@ class ResponseBuilder:
             db = await get_discovery_db()
 
             await db.execute("""
-                INSERT INTO response_tracking (
+                INSERT OR IGNORE INTO response_tracking (
                     response_id, query_id, responder_node_id,
                     response_data, created_at, received_at,
                     result_count, local_results, cached_results
@@ -141,6 +141,61 @@ class ResponseBuilder:
 
         except Exception as e:
             logger.error(f"Error recording response: {e}")
+
+    async def store_received_response(self, response: SearchResponse) -> bool:
+        """
+        Store a response received from a remote node (DTN inbox).
+
+        This is the query-initiator side: responses for our own queries
+        arrive as bundles and must be persisted so the requester can
+        retrieve them via get_query_responses.
+
+        Args:
+            response: Parsed response from an incoming bundle
+
+        Returns:
+            True if the response was newly stored, False if a response
+            with the same response_id was already stored (duplicate).
+        """
+        db = await get_discovery_db()
+
+        cursor = await db.execute("""
+            INSERT OR IGNORE INTO response_tracking (
+                response_id, query_id, responder_node_id,
+                response_data, created_at, received_at,
+                result_count, local_results, cached_results
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            response.response_id,
+            response.query_id,
+            response.responder_node_id,
+            json.dumps(response.to_payload()),
+            response.created_at.isoformat(),
+            datetime.now(timezone.utc).isoformat(),
+            response.total_results,
+            response.local_results,
+            response.cached_results,
+        ))
+
+        await db.commit()
+
+        inserted = cursor.rowcount > 0
+
+        if inserted:
+            await self._update_query_history(response.query_id, response.total_results)
+            logger.info(
+                f"Stored received response {response.response_id} "
+                f"for query {response.query_id} "
+                f"from {response.responder_node_id} "
+                f"({response.total_results} results)"
+            )
+        else:
+            logger.debug(
+                f"Duplicate response {response.response_id} "
+                f"for query {response.query_id} ignored"
+            )
+
+        return inserted
 
     async def _update_query_history(self, query_id: str, result_count: int):
         """Update query history with response"""
