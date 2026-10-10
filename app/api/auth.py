@@ -7,6 +7,7 @@ from starlette.responses import Response
 from app.auth.models import UserCreate, LoginRequest, LoginResponse, User
 from app.auth.service import get_auth_service
 from app.auth.middleware import get_current_user
+from app.config import settings
 from app.middleware.csrf import generate_csrf_token
 
 
@@ -80,7 +81,7 @@ async def get_csrf_token(response: Response):
         key="csrf_token",
         value=token,
         httponly=False,  # JS needs to read this for X-CSRF-Token header
-        secure=False,  # TODO: Set to True in production with HTTPS
+        secure=settings.cookie_secure,  # COOKIE_SECURE=true in production with HTTPS
         samesite="strict",
         max_age=3600 * 24,  # 24 hours
     )
