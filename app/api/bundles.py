@@ -4,8 +4,15 @@ from typing import List, Optional
 from ..models import Bundle, BundleCreate, QueueName
 from ..services import BundleService, CryptoService, ForwardingService
 from ..database import QueueManager
+from ..auth.middleware import require_auth
+from ..auth.models import User
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
+
+# GAP-177: every /bundles endpoint requires an authenticated user.
+# Without this, any caller could mint network-valid bundles signed with
+# the node's own private key (BundleService signs with the node key).
+# The mesh bridge node sync worker uses /sync/*, not /bundles.
 
 # Dependency injection
 def get_crypto_service() -> CryptoService:
@@ -21,6 +28,7 @@ def get_forwarding_service() -> ForwardingService:
 @router.post("", response_model=Bundle)
 async def create_bundle(
     bundle_create: BundleCreate,
+    current_user: User = Depends(require_auth),
     service: BundleService = Depends(get_bundle_service)
 ):
     """
@@ -40,6 +48,7 @@ async def list_bundles(
     queue: QueueName = QueueName.INBOX,
     limit: int = 100,
     offset: int = 0,
+    current_user: User = Depends(require_auth),
     service: BundleService = Depends(get_bundle_service)
 ):
     """
@@ -60,6 +69,7 @@ async def list_bundles(
 @router.get("/{bundle_id}", response_model=Bundle)
 async def get_bundle(
     bundle_id: str,
+    current_user: User = Depends(require_auth),
     service: BundleService = Depends(get_bundle_service)
 ):
     """Get a specific bundle by ID"""
@@ -72,6 +82,7 @@ async def get_bundle(
 @router.post("/receive", response_model=dict)
 async def receive_bundle(
     bundle: Bundle,
+    current_user: User = Depends(require_auth),
     service: BundleService = Depends(get_bundle_service)
 ):
     """
@@ -101,6 +112,7 @@ async def forward_bundle(
     bundle_id: str,
     peer_trust_score: float = 0.5,
     peer_is_local: bool = True,
+    current_user: User = Depends(require_auth),
     forwarding_service: ForwardingService = Depends(get_forwarding_service)
 ):
     """
@@ -136,6 +148,7 @@ async def forward_bundle(
 @router.post("/{bundle_id}/to-pending", response_model=dict)
 async def move_to_pending(
     bundle_id: str,
+    current_user: User = Depends(require_auth),
     forwarding_service: ForwardingService = Depends(get_forwarding_service)
 ):
     """
@@ -157,6 +170,7 @@ async def move_to_pending(
 @router.post("/{bundle_id}/mark-delivered", response_model=dict)
 async def mark_delivered(
     bundle_id: str,
+    current_user: User = Depends(require_auth),
     forwarding_service: ForwardingService = Depends(get_forwarding_service)
 ):
     """
@@ -176,7 +190,9 @@ async def mark_delivered(
 
 
 @router.get("/stats/queues", response_model=dict)
-async def get_queue_stats():
+async def get_queue_stats(
+    current_user: User = Depends(require_auth)
+):
     """Get statistics about all queues"""
     stats = {}
     for queue in QueueName:
@@ -190,6 +206,7 @@ async def get_queue_stats():
 
 @router.get("/stats/forwarding", response_model=dict)
 async def get_forwarding_stats(
+    current_user: User = Depends(require_auth),
     forwarding_service: ForwardingService = Depends(get_forwarding_service)
 ):
     """Get statistics about forwarding queues"""
