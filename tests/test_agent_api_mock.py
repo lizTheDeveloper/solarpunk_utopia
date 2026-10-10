@@ -29,7 +29,9 @@ def _csrf_headers(client: TestClient) -> dict:
 
 
 def _member_headers(client: TestClient, name: str = "agent-api-member") -> dict:
-    token = register_user(client, name)
+    import uuid
+    # unique per run: this module uses the app's real data DB
+    token = register_user(client, f"{name}-{uuid.uuid4().hex[:8]}")
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -128,7 +130,7 @@ def test_list_proposals():
     assert client.get("/agents/proposals").status_code == 401
 
     # ...and an authenticated user sees the proposals that involve them
-    token = register_user(client, "proposal-viewer")
+    token = register_user(client, f"proposal-viewer-{__import__('uuid').uuid4().hex[:8]}")
     response = client.get("/agents/proposals", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
