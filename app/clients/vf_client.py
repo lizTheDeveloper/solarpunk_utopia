@@ -402,6 +402,86 @@ class VFClient:
 
         return results
 
+    async def get_consume_events(
+        self,
+        resource_spec_id: Optional[str] = None,
+        resource_name: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Get consume events (historical resource usage) for a resource.
+
+        Matches by resource_spec_id when provided, otherwise by resource
+        spec name (case-insensitive).
+
+        Args:
+            resource_spec_id: Filter by resource spec id
+            resource_name: Filter by resource spec name (when no id given)
+            limit: Maximum results
+
+        Returns:
+            List of event dictionaries (quantity, unit, occurred_at as
+            datetime, resource_spec_id, resource_name, agent_id, location_id)
+            ordered by occurred_at.  Empty list when nothing matches — the
+            absence of consume events is a real, honest answer.
+        """
+        self.connect()
+
+        if not resource_spec_id and not resource_name:
+            return []
+
+        if resource_spec_id:
+            query = """
+                SELECT e.*, rs.name AS resource_name
+                FROM events e
+                LEFT JOIN resource_specs rs ON e.resource_spec_id = rs.id
+                WHERE e.action = 'consume' AND e.resource_spec_id = ?
+                ORDER BY e.occurred_at
+            """
+            params: List[Any] = [resource_spec_id]
+        else:
+            query = """
+                SELECT e.*, rs.name AS resource_name
+                FROM events e
+                JOIN resource_specs rs ON e.resource_spec_id = rs.id
+                WHERE e.action = 'consume' AND LOWER(rs.name) = LOWER(?)
+                ORDER BY e.occurred_at
+            """
+            params = [resource_name]
+
+        if limit:
+            query += " LIMIT ?"
+            params.append(int(limit))
+
+        cursor = self.conn.cursor()
+        rows = cursor.execute(query, tuple(params)).fetchall()
+
+        results = []
+        for row in rows:
+            row_dict = dict(row)
+            occurred_at = None
+            if row_dict.get("occurred_at"):
+                try:
+                    occurred_at = datetime.fromisoformat(row_dict["occurred_at"])
+                except ValueError:
+                    logger.warning(
+                        f"Event {row_dict.get('id')} has unparseable "
+                        f"occurred_at: {row_dict.get('occurred_at')!r}"
+                    )
+            results.append({
+                "id": row_dict["id"],
+                "action": row_dict["action"],
+                "resource_spec_id": row_dict["resource_spec_id"],
+                "resource_name": row_dict.get("resource_name"),
+                "quantity": row_dict.get("quantity"),
+                "unit": row_dict.get("unit"),
+                "agent_id": row_dict.get("agent_id"),
+                "location_id": row_dict.get("location_id"),
+                "occurred_at": occurred_at,
+            })
+
+        return results
+
     async def get_commitments(
         self,
         agent_id: Optional[str] = None,

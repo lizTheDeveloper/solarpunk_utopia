@@ -239,25 +239,56 @@ class InventoryAgent(BaseAgent):
 
     async def _calculate_usage_rate(self, item: Dict[str, Any]) -> float:
         """
-        Calculate average usage rate from historical Events.
+        Calculate average usage rate from historical VF consume events.
+
+        Queries the actual consume events recorded for this resource and
+        returns total consumed quantity divided by the span between the
+        first and last event (minimum span: 1 day).
+
+        When no consume events exist for the resource, returns 0.0 — the
+        honest reading of "no observed usage" — rather than a per-category
+        constant.
 
         Returns:
             Usage rate per day
         """
-        # TODO: Query actual VF Events (consume) for this resource
-        # For now, return estimated rate
+        if self.db_client is None:
+            from ..clients.vf_client import VFClient
+            self.db_client = VFClient()
 
-        # Simple heuristic based on category
-        category = item.get("category", "")
+        # Identify the resource: explicit spec id first, then the listing
+        # the inventory item was built from, then the resource name.
+        spec_id = item.get("resource_spec_id")
+        if spec_id is None:
+            listing_obj = item.get("listing_obj")
+            if listing_obj is not None:
+                spec_id = getattr(listing_obj, "resource_spec_id", None)
 
-        if category.startswith("seeds:"):
-            return 0.1  # Seeds used slowly
-        elif category.startswith("soil:"):
-            return 5.0  # Soil amendments used moderately
-        elif category.startswith("tools:"):
-            return 0.0  # Tools don't get consumed
+        events = await self.db_client.get_consume_events(
+            resource_spec_id=spec_id,
+            resource_name=item.get("resource"),
+        )
+
+        if not events:
+            return 0.0
+
+        quantities = [
+            e["quantity"] for e in events if e.get("quantity") is not None
+        ]
+        if not quantities:
+            return 0.0
+
+        timestamps = [
+            e["occurred_at"] for e in events if e.get("occurred_at") is not None
+        ]
+        if len(timestamps) >= 2:
+            span_days = (max(timestamps) - min(timestamps)).total_seconds() / 86400.0
         else:
-            return 1.0  # Default moderate usage
+            span_days = 1.0
+        if span_days < 1.0:
+            span_days = 1.0
+
+        return sum(quantities) / span_days
 
     async def _propose_replenishment(
         self,
