@@ -119,3 +119,27 @@ def test_router_does_not_use_cells_api_auth():
     assert not hasattr(resilience_api, "get_current_user") or (
         resilience_api.get_current_user is not cells_api.get_current_user
     )
+
+
+def test_high_trust_user_cannot_read_another_cells_health(client, monkeypatch, tmp_path):
+    """Trust >= 0.9 is not enough: you must be a steward OF THIS cell."""
+    import os
+    from unittest.mock import Mock
+    from app.services.web_of_trust_service import WebOfTrustService
+    monkeypatch.setattr(WebOfTrustService, "compute_trust_score", lambda self, uid: Mock(computed_trust=0.95))
+
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS cell_memberships (
+            cell_id TEXT, user_id TEXT, role TEXT, is_active INTEGER);
+        INSERT INTO cell_memberships VALUES ('C1', 'user-low', 'member', 1);
+    """)
+    conn.commit()
+
+    r = client.get("/resilience/cells/C1/health", headers={"Authorization": "Bearer tok-low"})
+    assert r.status_code == 403, "a trusted member who is not C1's steward must not see C1's vulnerability data"
+
+    conn.execute("UPDATE cell_memberships SET role = 'steward' WHERE user_id = 'user-low'")
+    conn.commit(); conn.close()
+    r = client.post("/resilience/cells/C1/health/compute", json={}, headers={"Authorization": "Bearer tok-low"})
+    assert r.status_code != 403

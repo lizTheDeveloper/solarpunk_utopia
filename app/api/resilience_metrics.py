@@ -120,12 +120,11 @@ async def get_cell_health(
     """
     Get health metrics for a specific cell.
 
-    Only visible to cell stewards (privacy).
+    Only visible to stewards OF THIS CELL (privacy): trust >= 0.9 via
+    require_steward AND an active steward membership in cell_id.
     If compute_fresh=true, computes new snapshot.
-
-    Steward access is enforced by the standard require_steward
-    dependency (trust >= 0.9).
     """
+    await _verify_cell_steward(cell_id, user.id)
     service = ResilienceMetricsService(db_path="data/cells.db")
 
     if compute_fresh:
@@ -165,9 +164,10 @@ async def compute_cell_health(
     """
     Manually trigger cell health computation.
 
-    Only cell stewards can trigger computation. Steward access is
-    enforced by the standard require_steward dependency (trust >= 0.9).
+    Only stewards OF THIS CELL can trigger computation: trust >= 0.9 via
+    require_steward AND an active steward membership in cell_id.
     """
+    await _verify_cell_steward(cell_id, user.id)
     service = ResilienceMetricsService(db_path="data/cells.db")
 
     health = await service.compute_cell_health(cell_id=cell_id, period_days=request.period_days)
@@ -358,3 +358,22 @@ async def get_health_trend(
 
     return trend
 
+
+async def _verify_cell_steward(cell_id: str, user_id: str):
+    """Verify that user is a steward of the given cell."""
+    from app.database import get_db
+
+    db = await get_db()
+
+    cursor = await db.execute("""
+        SELECT role FROM cell_memberships
+        WHERE cell_id = ? AND user_id = ? AND is_active = 1
+    """, (cell_id, user_id))
+
+    membership = await cursor.fetchone()
+
+    if not membership or membership[0] != 'steward':
+        raise HTTPException(
+            status_code=403,
+            detail="Only cell stewards can access this endpoint"
+        )
