@@ -114,6 +114,23 @@ class RapidResponseRepository:
         conn.close()
         return alerts
 
+    def get_cell_alerts(self, cell_id: str) -> List[RapidAlert]:
+        """Get ALL alerts for a cell, any status (active, resolved, expired,
+        false_alarm), newest first. Statistics must see resolved alerts too.
+        """
+        conn = self._get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT * FROM rapid_alerts
+            WHERE cell_id = ?
+            ORDER BY created_at DESC
+        """, (cell_id,))
+
+        alerts = [self._row_to_alert(row) for row in cursor.fetchall()]
+        conn.close()
+        return alerts
+
     def get_alerts_by_status(self, status: AlertStatus, limit: int = 50) -> List[RapidAlert]:
         """Get alerts by status."""
         conn = self._get_connection()
