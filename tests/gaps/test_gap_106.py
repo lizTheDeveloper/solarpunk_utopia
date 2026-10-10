@@ -1,26 +1,18 @@
 """
-GAP-106 acceptance test: Genesis Node Addition Requires Multi-Sig.
+GAP-106: adding a genesis node (trust 1.0) requires a real multi-signature quorum.
 
-Root cause under test:
-- POST /vouch/genesis/add/{user_id} took no signature parameters at all;
-  its only authorization check was "is the caller an existing genesis
-  node", so any single genesis node could seed a new trust node with
-  score 1.0 (the docstring even conceded "In production, this should
-  require multi-sig or steward consensus").
-
-Passes when:
-1. A caller who IS an existing genesis node, POSTing with no co-signatures,
-   gets 403 and the new user does NOT appear in GET /vouch/genesis.
-2. The same POST with valid Ed25519 signatures from 3 distinct existing
-   genesis nodes gets 200 and the new user appears in the genesis list
-   with trust 1.0.
-3. Fewer than 3 valid signatures, or signatures from non-genesis users,
-   are not enough (403).
+Threat model:
+- one genesis node acting alone must not be able to add genesis nodes;
+- in particular it must not be able to mint fresh keypairs and "sign as"
+  other genesis members (the request-supplied-key forgery);
+- signatures must bind the new node's id AND signing key (no replay/substitution);
+- a small network (fewer genesis nodes than the threshold) must not be bricked.
 """
 
 import base64
-import pytest
 from datetime import datetime, UTC
+
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
@@ -29,184 +21,132 @@ from app.main import app
 from app.auth.middleware import get_current_user
 from app.auth.models import User
 from app.database.vouch_repository import VouchRepository
-from app.models.vouch import GENESIS_MULTISIG_THRESHOLD
 from app.services.web_of_trust_service import genesis_add_payload
 
 NEW_USER = "genesis-newbie"
 
 
-def _csrf(client: TestClient) -> dict:
-    resp = client.post("/auth/csrf-token")
-    assert resp.status_code == 200
-    return {"X-CSRF-Token": resp.json()["csrf_token"]}
+def _pem(k: Ed25519PrivateKey) -> str:
+    return k.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
 
 
-def _public_key_pem(private_key: Ed25519PrivateKey) -> str:
-    return private_key.public_key().public_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode("utf-8")
+def _sig(signer_id, key, user_id, new_key_pem):
+    raw = key.sign(genesis_add_payload(user_id, new_key_pem).encode())
+    return {"signer_id": signer_id, "signature": base64.b64encode(raw).decode()}
 
 
-def _signature_entry(gid: str, keys: dict, user_id: str) -> dict:
-    sig = keys[gid].sign(genesis_add_payload(user_id).encode("utf-8"))
-    return {
-        "signer_id": gid,
-        "public_key": _public_key_pem(keys[gid]),
-        "signature": base64.b64encode(sig).decode("utf-8"),
-    }
+def _env(tmp_path, monkeypatch, n_genesis):
+    db = str(tmp_path / "vouch.db")
+    monkeypatch.setenv("DATABASE_PATH", db)
+    repo = VouchRepository(db)
+    keys = {}
+    for i in range(1, n_genesis + 1):
+        gid = f"genesis-{i}"
+        keys[gid] = Ed25519PrivateKey.generate()
+        repo.add_genesis_node(gid, added_by="bootstrap", signing_public_key=_pem(keys[gid]))
+    app.dependency_overrides[get_current_user] = lambda: User(id="genesis-1", name="genesis-1", created_at=datetime.now(UTC))
+    client = TestClient(app)
+    csrf = {"X-CSRF-Token": client.post("/auth/csrf-token").json()["csrf_token"]}
+    return client, repo, keys, csrf
 
 
 @pytest.fixture
-def genesis_env(tmp_path, monkeypatch):
-    """Real app DB with 4 existing genesis nodes, each holding a real
-    Ed25519 keypair. Caller is genesis-1."""
-    db_path = str(tmp_path / "vouch.db")
-    monkeypatch.setenv("DATABASE_PATH", db_path)
-    repo = VouchRepository(db_path)
-
-    keys = {}
-    for i in range(1, 5):
-        gid = f"genesis-{i}"
-        keys[gid] = Ed25519PrivateKey.generate()
-        repo.add_genesis_node(gid, added_by="bootstrap")
-
-    app.dependency_overrides[get_current_user] = lambda: User(
-        id="genesis-1", name="genesis-1", created_at=datetime.now(UTC)
-    )
-    client = TestClient(app)
-    yield client, repo, keys
+def env(tmp_path, monkeypatch):
+    yield _env(tmp_path, monkeypatch, 4)
     app.dependency_overrides.pop(get_current_user, None)
 
 
-def test_single_genesis_without_cosingers_cannot_add_genesis(genesis_env):
-    """A single genesis node with no co-signatures must get 403 and no
-    genesis node must be created."""
-    client, repo, keys = genesis_env
-    headers = _csrf(client)
-
-    resp = client.post(
-        f"/vouch/genesis/add/{NEW_USER}",
-        json={"notes": "", "signatures": []},
-        headers=headers,
-    )
-    assert resp.status_code == 403, resp.text
-    assert NEW_USER not in repo.get_genesis_nodes()
-
-    listing = client.get("/vouch/genesis")
-    assert listing.status_code == 200
-    assert NEW_USER not in listing.json()["genesis_nodes"]
+@pytest.fixture
+def small_env(tmp_path, monkeypatch):
+    yield _env(tmp_path, monkeypatch, 2)
+    app.dependency_overrides.pop(get_current_user, None)
 
 
-def test_two_signatures_are_insufficient(genesis_env):
-    """Fewer than GENESIS_MULTISIG_THRESHOLD valid co-signatures -> 403."""
-    client, repo, keys = genesis_env
-    headers = _csrf(client)
+def _add(client, csrf, body, user=NEW_USER):
+    return client.post(f"/vouch/genesis/add/{user}", json=body, headers=csrf)
 
-    assert GENESIS_MULTISIG_THRESHOLD >= 3
-    body = {
-        "notes": "co-signers: genesis-1, genesis-2",
-        "signatures": [
-            _signature_entry("genesis-1", keys, NEW_USER),
-            _signature_entry("genesis-2", keys, NEW_USER),
-        ],
-    }
-    resp = client.post(
-        f"/vouch/genesis/add/{NEW_USER}", json=body, headers=headers
-    )
-    assert resp.status_code == 403, resp.text
+
+def test_no_cosignatures_is_refused(env):
+    client, repo, keys, csrf = env
+    new = Ed25519PrivateKey.generate()
+    r = _add(client, csrf, {"signing_public_key": _pem(new), "signatures": []})
+    assert r.status_code == 403
     assert NEW_USER not in repo.get_genesis_nodes()
 
 
-def test_duplicate_signers_do_not_count_twice(genesis_env):
-    """The same signer's signature repeated does not reach the threshold."""
-    client, repo, keys = genesis_env
-    headers = _csrf(client)
-
-    entry = _signature_entry("genesis-1", keys, NEW_USER)
-    body = {"signatures": [entry, dict(entry), dict(entry)]}
-    resp = client.post(
-        f"/vouch/genesis/add/{NEW_USER}", json=body, headers=headers
-    )
-    assert resp.status_code == 403, resp.text
+def test_forged_signatures_with_minted_keys_are_refused(env):
+    """The facade attack: one node mints keys and signs as three genesis members."""
+    client, repo, keys, csrf = env
+    new = _pem(Ed25519PrivateKey.generate())
+    forged = [_sig(f"genesis-{i}", Ed25519PrivateKey.generate(), NEW_USER, new) for i in (1, 2, 3)]
+    for f, gid in zip(forged, ("genesis-1", "genesis-2", "genesis-3")):
+        f["public_key"] = "ignored-by-server"  # even if a client sends one
+    r = _add(client, csrf, {"signing_public_key": new, "signatures": forged})
+    assert r.status_code == 403, r.text
     assert NEW_USER not in repo.get_genesis_nodes()
 
 
-def test_non_genesis_signature_does_not_count(genesis_env):
-    """A validly-signed entry from a non-genesis user does not count."""
-    client, repo, keys = genesis_env
-    headers = _csrf(client)
-
-    outsider = Ed25519PrivateKey.generate()
-    outsider_entry = {
-        "signer_id": "outsider",
-        "public_key": _public_key_pem(outsider),
-        "signature": base64.b64encode(
-            outsider.sign(genesis_add_payload(NEW_USER).encode("utf-8"))
-        ).decode("utf-8"),
-    }
-    body = {
-        "signatures": [
-            _signature_entry("genesis-1", keys, NEW_USER),
-            _signature_entry("genesis-2", keys, NEW_USER),
-            outsider_entry,
-        ],
-    }
-    resp = client.post(
-        f"/vouch/genesis/add/{NEW_USER}", json=body, headers=headers
-    )
-    assert resp.status_code == 403, resp.text
-    assert NEW_USER not in repo.get_genesis_nodes()
+def test_two_of_four_is_not_a_quorum(env):
+    client, repo, keys, csrf = env
+    new = _pem(Ed25519PrivateKey.generate())
+    sigs = [_sig(g, keys[g], NEW_USER, new) for g in ("genesis-1", "genesis-2")]
+    assert _add(client, csrf, {"signing_public_key": new, "signatures": sigs}).status_code == 403
 
 
-def test_three_genesis_csignatures_add_new_genesis(genesis_env):
-    """3 distinct valid Ed25519 signatures from existing genesis nodes
-    must add the node with trust 1.0."""
-    client, repo, keys = genesis_env
-    headers = _csrf(client)
-
-    body = {
-        "notes": "community meeting quorum",
-        "signatures": [
-            _signature_entry("genesis-1", keys, NEW_USER),
-            _signature_entry("genesis-2", keys, NEW_USER),
-            _signature_entry("genesis-3", keys, NEW_USER),
-        ],
-    }
-    resp = client.post(
-        f"/vouch/genesis/add/{NEW_USER}", json=body, headers=headers
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["success"] is True
-    assert body["trust_score"] == 1.0
-
-    assert NEW_USER in repo.get_genesis_nodes()
-    listing = client.get("/vouch/genesis")
-    assert NEW_USER in listing.json()["genesis_nodes"]
-
-    status = client.get(f"/vouch/status/{NEW_USER}", headers=headers)
-    assert status.status_code == 200
-    assert status.json()["computed_trust"] == 1.0
-    assert status.json()["is_genesis"] is True
+def test_duplicate_signer_counts_once(env):
+    client, repo, keys, csrf = env
+    new = _pem(Ed25519PrivateKey.generate())
+    s = _sig("genesis-1", keys["genesis-1"], NEW_USER, new)
+    assert _add(client, csrf, {"signing_public_key": new, "signatures": [s, dict(s), dict(s)]}).status_code == 403
 
 
-def test_tampered_signature_is_rejected(genesis_env):
-    """A signature over a different payload (wrong new-user id) must not
-    count toward the threshold."""
-    client, repo, keys = genesis_env
-    headers = _csrf(client)
+def test_signature_for_a_different_key_does_not_count(env):
+    """Signers approved key A; the request substitutes key B."""
+    client, repo, keys, csrf = env
+    approved, substituted = _pem(Ed25519PrivateKey.generate()), _pem(Ed25519PrivateKey.generate())
+    sigs = [_sig(g, keys[g], NEW_USER, approved) for g in ("genesis-1", "genesis-2", "genesis-3")]
+    assert _add(client, csrf, {"signing_public_key": substituted, "signatures": sigs}).status_code == 403
 
-    entries = [
-        _signature_entry("genesis-1", keys, NEW_USER),
-        _signature_entry("genesis-2", keys, NEW_USER),
-        # genesis-3 signed for a DIFFERENT user
-        _signature_entry("genesis-3", keys, "someone-else"),
-    ]
-    resp = client.post(
-        f"/vouch/genesis/add/{NEW_USER}",
-        json={"signatures": entries},
-        headers=headers,
-    )
-    assert resp.status_code == 403, resp.text
-    assert NEW_USER not in repo.get_genesis_nodes()
+
+def test_three_real_signatures_add_the_node_with_its_key(env):
+    client, repo, keys, csrf = env
+    new_key = Ed25519PrivateKey.generate()
+    new = _pem(new_key)
+    sigs = [_sig(g, keys[g], NEW_USER, new) for g in ("genesis-1", "genesis-2", "genesis-3")]
+    r = _add(client, csrf, {"signing_public_key": new, "signatures": sigs, "notes": "quorum"})
+    assert r.status_code == 200, r.text
+    assert r.json()["trust_score"] == 1.0
+    assert repo.get_genesis_signing_keys()[NEW_USER] == new
+
+
+def test_small_network_needs_every_keyed_member_but_is_not_bricked(small_env):
+    client, repo, keys, csrf = small_env
+    new = _pem(Ed25519PrivateKey.generate())
+    one = [_sig("genesis-1", keys["genesis-1"], NEW_USER, new)]
+    assert _add(client, csrf, {"signing_public_key": new, "signatures": one}).status_code == 403
+    both = one + [_sig("genesis-2", keys["genesis-2"], NEW_USER, new)]
+    assert _add(client, csrf, {"signing_public_key": new, "signatures": both}).status_code == 200
+
+
+def test_invalid_signing_key_is_rejected(env):
+    client, repo, keys, csrf = env
+    assert _add(client, csrf, {"signing_public_key": "not a key", "signatures": []}).status_code == 400
+
+
+def test_signing_key_can_be_registered_once_only(tmp_path, monkeypatch):
+    db = str(tmp_path / "vouch.db")
+    monkeypatch.setenv("DATABASE_PATH", db)
+    repo = VouchRepository(db)
+    repo.add_genesis_node("genesis-1", added_by="legacy")  # pre-key genesis node
+    app.dependency_overrides[get_current_user] = lambda: User(id="genesis-1", name="g", created_at=datetime.now(UTC))
+    try:
+        client = TestClient(app)
+        csrf = {"X-CSRF-Token": client.post("/auth/csrf-token").json()["csrf_token"]}
+        k1, k2 = _pem(Ed25519PrivateKey.generate()), _pem(Ed25519PrivateKey.generate())
+        assert client.post("/vouch/genesis/signing-key", json={"signing_public_key": k1}, headers=csrf).status_code == 200
+        assert client.post("/vouch/genesis/signing-key", json={"signing_public_key": k2}, headers=csrf).status_code == 409
+        assert repo.get_genesis_signing_keys()["genesis-1"] == k1
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

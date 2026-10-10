@@ -110,15 +110,19 @@ MIN_KNOWN_HOURS = 24  # GAP-104: Must know person for 24 hours before vouching
 VOUCH_COOLOFF_HOURS = 48  # GAP-105: 48h grace period for no-consequence revocation
 
 # GAP-106: Adding a new genesis node to an existing network requires valid
-# Ed25519 signatures from at least this many distinct existing genesis nodes
-# over the canonical addition payload (3-of-7 genesis quorum).
+# Ed25519 signatures from this many distinct existing genesis nodes (or from
+# all of them, while fewer than this many have registered signing keys).
 GENESIS_MULTISIG_THRESHOLD = 3
+
+
+def required_genesis_signatures(keyed_genesis_count: int) -> int:
+    """Quorum for a genesis addition given how many genesis nodes hold signing keys."""
+    return min(GENESIS_MULTISIG_THRESHOLD, keyed_genesis_count)
 
 
 class GenesisNodeSignature(BaseModel):
     """One co-signature for a genesis node addition (GAP-106)."""
     signer_id: str = Field(description="User ID of the existing genesis node signing")
-    public_key: str = Field(description="PEM-encoded Ed25519 public key of the signer")
     signature: str = Field(
         description="Base64-encoded Ed25519 signature over the canonical addition payload"
     )
@@ -127,11 +131,15 @@ class GenesisNodeSignature(BaseModel):
 class GenesisAddRequest(BaseModel):
     """Request body for POST /vouch/genesis/add/{user_id} (GAP-106)."""
     notes: str = ""
+    signing_public_key: str = Field(
+        description="PEM Ed25519 public key of the NEW genesis node; it signs future additions"
+    )
     signatures: List[GenesisNodeSignature] = Field(
         default_factory=list,
         description=(
-            f"Co-signatures from existing genesis nodes; at least "
-            f"{GENESIS_MULTISIG_THRESHOLD} distinct valid ones are required"
+            f"Co-signatures over genesis_add_payload(user_id, signing_public_key) from "
+            f"existing genesis nodes (verified against their registered keys); "
+            f"min({GENESIS_MULTISIG_THRESHOLD}, keyed genesis nodes) are required"
         ),
     )
 
@@ -140,3 +148,8 @@ GENESIS_NODES = [
     # These will be configured via environment or initial setup
     # For now, placeholder that will be populated from database
 ]
+
+
+class GenesisSigningKeyRequest(BaseModel):
+    """Register the caller's genesis signing key (only for genesis nodes that have none)."""
+    signing_public_key: str

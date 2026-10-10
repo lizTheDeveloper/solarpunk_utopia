@@ -10,7 +10,8 @@ from app.models.vouch import (
     TrustScore,
     GenesisAddRequest,
     TRUST_THRESHOLDS,
-    GENESIS_MULTISIG_THRESHOLD,
+    GenesisSigningKeyRequest,
+    required_genesis_signatures,
 )
 from app.database.vouch_repository import VouchRepository
 from app.services.web_of_trust_service import WebOfTrustService
@@ -244,6 +245,33 @@ async def get_trust_thresholds():
     }
 
 
+def _require_ed25519_pem(pem: str) -> None:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    try:
+        key = serialization.load_pem_public_key(pem.encode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="signing_public_key is not a valid PEM public key")
+    if not isinstance(key, Ed25519PublicKey):
+        raise HTTPException(status_code=400, detail="signing_public_key must be an Ed25519 key")
+
+
+@router.post("/genesis/signing-key", summary="Register your genesis signing key (once)")
+async def register_genesis_signing_key(
+    request: GenesisSigningKeyRequest,
+    current_user: User = Depends(require_auth),
+    repo: VouchRepository = Depends(get_vouch_repo),
+):
+    """For genesis nodes created before signing keys existed. A key can be set
+    once; replacing a registered key is not possible through the API."""
+    if not repo.is_genesis_node(current_user.id):
+        raise HTTPException(status_code=403, detail="Only genesis nodes have signing keys")
+    _require_ed25519_pem(request.signing_public_key)
+    if not repo.register_genesis_signing_key(current_user.id, request.signing_public_key):
+        raise HTTPException(status_code=409, detail="A signing key is already registered")
+    return {"success": True}
+
+
 @router.post("/genesis/add/{user_id}", summary="Add a genesis node (multi-sig)")
 async def add_genesis_node(
     user_id: str,
@@ -255,34 +283,41 @@ async def add_genesis_node(
     """
     Add a user as a genesis node (trust seed).
 
-    GAP-106: when the network already has genesis nodes, the addition
-    requires Ed25519 signatures from at least GENESIS_MULTISIG_THRESHOLD
-    distinct existing genesis nodes over the canonical addition payload.
-    The caller must also be an existing genesis node.
+    GAP-106: once genesis nodes exist, an addition needs Ed25519 signatures
+    over genesis_add_payload(user_id, signing_public_key) from
+    min(GENESIS_MULTISIG_THRESHOLD, keyed genesis nodes) distinct genesis
+    nodes, each verified against that node's REGISTERED signing key. The
+    caller must be a genesis node.
 
     Only the very first genesis node (empty network) is added without
-    co-signatures, which is the bootstrap path for a new network.
+    co-signatures — the bootstrap path for a new network.
     """
+    _require_ed25519_pem(request.signing_public_key)
     genesis_nodes = repo.get_genesis_nodes()
     co_signers: List[str] = []
 
     if genesis_nodes:
-        # Existing genesis nodes - verify caller is one
         if not repo.is_genesis_node(current_user.id):
             raise HTTPException(
                 status_code=403,
                 detail="Only existing genesis nodes can add new genesis nodes"
             )
 
-        # GAP-106: enforce threshold multi-sig
+        keyed = len(repo.get_genesis_signing_keys())
+        if keyed == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="No genesis node has a registered signing key; register one via POST /vouch/genesis/signing-key",
+            )
+        required = required_genesis_signatures(keyed)
         valid_count, co_signers = trust_service.verify_genesis_add_signatures(
-            user_id, request.signatures
+            user_id, request.signing_public_key, request.signatures
         )
-        if valid_count < GENESIS_MULTISIG_THRESHOLD:
+        if valid_count < required:
             raise HTTPException(
                 status_code=403,
                 detail=(
-                    f"Genesis addition requires {GENESIS_MULTISIG_THRESHOLD} valid signatures "
+                    f"Genesis addition requires {required} valid signatures "
                     f"from distinct existing genesis nodes (got {valid_count})"
                 ),
             )
@@ -293,6 +328,7 @@ async def add_genesis_node(
         user_id=user_id,
         added_by=added_by,
         notes=request.notes,
+        signing_public_key=request.signing_public_key,
     )
 
     if not success:

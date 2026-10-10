@@ -20,13 +20,16 @@ from app.models.vouch import (
 from app.database.vouch_repository import VouchRepository
 
 
-def genesis_add_payload(user_id: str) -> str:
+def genesis_add_payload(user_id: str, signing_public_key: str) -> str:
     """Canonical payload that genesis co-signers must sign (GAP-106).
 
-    All signers sign this exact string, so the signed addition cannot be
-    replayed against a different user id.
+    Binds the new node's id AND its signing key, so a signed addition cannot
+    be replayed for a different user or with a substituted key.
     """
-    return json.dumps({"action": "add_genesis_node", "user_id": user_id}, sort_keys=True)
+    return json.dumps(
+        {"action": "add_genesis_node", "user_id": user_id, "signing_public_key": signing_public_key},
+        sort_keys=True,
+    )
 
 
 class WebOfTrustService:
@@ -343,37 +346,29 @@ class WebOfTrustService:
         }
 
     def verify_genesis_add_signatures(
-        self, user_id: str, signatures: List
+        self, user_id: str, signing_public_key: str, signatures: List
     ) -> Tuple[int, List[str]]:
-        """Verify threshold Ed25519 co-signatures for a genesis addition (GAP-106).
+        """Verify Ed25519 co-signatures for a genesis addition (GAP-106).
 
-        A signature counts if:
-        - the signer is an existing genesis node, and
-        - the Ed25519 signature over the canonical addition payload for
-          `user_id` verifies against the signer's public key.
-
-        Duplicate signers count once.
-
-        Args:
-            user_id: The user being added as a genesis node
-            signatures: List of GenesisNodeSignature (signer_id, public_key, signature)
+        A signature counts only if it verifies against the signer's
+        REGISTERED genesis signing key. Keys supplied in the request are
+        never trusted — otherwise one person could mint keys and sign as
+        several genesis nodes. Duplicate signers count once.
 
         Returns:
             (valid_count, valid_signer_ids)
         """
         from app.services.crypto_service import verify_ed25519_signature
 
-        payload = genesis_add_payload(user_id)
+        payload = genesis_add_payload(user_id, signing_public_key)
+        registered = self.vouch_repo.get_genesis_signing_keys()
         valid_signers: List[str] = []
-        seen: Set[str] = set()
 
         for sig in signatures:
-            if sig.signer_id in seen:
+            if sig.signer_id in valid_signers:
                 continue
-            if not self.vouch_repo.is_genesis_node(sig.signer_id):
-                continue
-            if verify_ed25519_signature(payload, sig.signature, sig.public_key):
+            key = registered.get(sig.signer_id)
+            if key and verify_ed25519_signature(payload, sig.signature, key):
                 valid_signers.append(sig.signer_id)
-                seen.add(sig.signer_id)
 
         return len(valid_signers), valid_signers

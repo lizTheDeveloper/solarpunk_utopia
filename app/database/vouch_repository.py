@@ -1,6 +1,6 @@
 """Repository for Vouch and Trust Score data access"""
 import sqlite3
-from typing import List, Optional, Union
+from typing import List, Optional, Union, Dict
 from datetime import datetime, UTC
 import uuid
 from app.models.vouch import Vouch, TrustScore
@@ -72,9 +72,15 @@ class VouchRepository:
                 user_id TEXT PRIMARY KEY,
                 added_at TEXT NOT NULL,
                 added_by TEXT,
-                notes TEXT
+                notes TEXT,
+                signing_public_key TEXT
             )
         """)
+        # GAP-106: each genesis node's registered Ed25519 signing key (PEM).
+        # Co-signatures for new genesis nodes are verified ONLY against these.
+        cols = {r[1] for r in cursor.execute("PRAGMA table_info(genesis_nodes)").fetchall()}
+        if "signing_public_key" not in cols:
+            cursor.execute("ALTER TABLE genesis_nodes ADD COLUMN signing_public_key TEXT")
 
         # GAP-104: First-interaction tracking for the vouch cooling period
         # (stores the earliest known interaction per unordered user pair)
@@ -286,8 +292,9 @@ class VouchRepository:
 
         return updated
 
-    def add_genesis_node(self, user_id: str, added_by: Optional[str] = None, notes: Optional[str] = None) -> bool:
-        """Add a user as a genesis node (trusted seed)."""
+    def add_genesis_node(self, user_id: str, added_by: Optional[str] = None, notes: Optional[str] = None,
+                         signing_public_key: Optional[str] = None) -> bool:
+        """Add a user as a genesis node (trusted seed), with their Ed25519 signing key (PEM)."""
         conn = self._get_conn()
         cursor = conn.cursor()
 
@@ -295,9 +302,9 @@ class VouchRepository:
 
         try:
             cursor.execute("""
-                INSERT INTO genesis_nodes (user_id, added_at, added_by, notes)
-                VALUES (?, ?, ?, ?)
-            """, (user_id, added_at, added_by, notes))
+                INSERT INTO genesis_nodes (user_id, added_at, added_by, notes, signing_public_key)
+                VALUES (?, ?, ?, ?, ?)
+            """, (user_id, added_at, added_by, notes, signing_public_key))
             conn.commit()
             result = True
         except sqlite3.IntegrityError:
@@ -317,6 +324,27 @@ class VouchRepository:
         self._close_conn(conn)
 
         return [row[0] for row in rows]
+
+    def get_genesis_signing_keys(self) -> Dict[str, str]:
+        """Registered signing keys of genesis nodes: {user_id: PEM}. Nodes without a key are omitted."""
+        conn = self._get_conn()
+        rows = conn.execute(
+            "SELECT user_id, signing_public_key FROM genesis_nodes WHERE signing_public_key IS NOT NULL"
+        ).fetchall()
+        self._close_conn(conn)
+        return {r[0]: r[1] for r in rows}
+
+    def register_genesis_signing_key(self, user_id: str, signing_public_key: str) -> bool:
+        """Set a genesis node's signing key once (for nodes added before keys existed). False if already set."""
+        conn = self._get_conn()
+        cur = conn.execute(
+            "UPDATE genesis_nodes SET signing_public_key = ? WHERE user_id = ? AND signing_public_key IS NULL",
+            (signing_public_key, user_id),
+        )
+        conn.commit()
+        changed = cur.rowcount == 1
+        self._close_conn(conn)
+        return changed
 
     def is_genesis_node(self, user_id: str) -> bool:
         """Check if a user is a genesis node."""
