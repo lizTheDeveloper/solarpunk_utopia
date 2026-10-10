@@ -295,34 +295,17 @@ async def get_agent_settings(agent_name: str, _caller: User = Depends(require_au
     """
     from app.database.agent_settings_repository import AgentSettingsRepository
 
-    agent_classes = {
-        "commons-router": CommonsRouterAgent,
-        "mutual-aid-matchmaker": MutualAidMatchmaker,
-        "perishables-dispatcher": PerishablesDispatcher,
-        "work-party-scheduler": WorkPartyScheduler,
-        "permaculture-planner": PermaculturePlanner,
-        "education-pathfinder": EducationPathfinder,
-        "inventory-agent": InventoryAgent,
-        "conquest-of-bread": ConquestOfBreadAgent,
-        "conscientization": ConscientizationAgent,
-        "counter-power": CounterPowerAgent,
-    }
-
-    agent_class = agent_classes.get(agent_name)
+    agent_class = AGENT_CLASSES.get(agent_name)
     if not agent_class:
         raise HTTPException(status_code=404, detail=f"Agent {agent_name} not found")
 
-    # Try to load saved settings from database
+    # Load saved settings from database, merged over the class defaults
+    # (same effective config as the bulk endpoint).
     settings_repo = AgentSettingsRepository()
     saved_settings = await settings_repo.get_settings(agent_name)
 
-    if saved_settings:
-        # Return saved settings
-        config = saved_settings
-    else:
-        # Return default config from agent class
-        agent = agent_class()
-        config = dict(agent.config)
+    defaults = dict(agent_class().config)
+    config = {**defaults, **(saved_settings or {})}
 
     return AgentSettingsResponse(
         agent_name=agent_name,
@@ -342,18 +325,7 @@ async def update_agent_settings(
     """
     from app.database.agent_settings_repository import AgentSettingsRepository
 
-    if agent_name not in [
-        "commons-router",
-        "mutual-aid-matchmaker",
-        "perishables-dispatcher",
-        "work-party-scheduler",
-        "permaculture-planner",
-        "education-pathfinder",
-        "inventory-agent",
-        "conquest-of-bread",
-        "conscientization",
-        "counter-power",
-    ]:
+    if agent_name not in AGENT_CLASSES:
         raise HTTPException(status_code=404, detail=f"Agent {agent_name} not found")
 
     config = {
@@ -456,18 +428,7 @@ async def run_agent_manually(agent_name: str, _caller: User = Depends(require_st
     Useful for testing or immediate analysis.
     Returns proposals generated.
     """
-    agent_classes = {
-        "commons-router": CommonsRouterAgent,
-        "mutual-aid-matchmaker": MutualAidMatchmaker,
-        "perishables-dispatcher": PerishablesDispatcher,
-        "work-party-scheduler": WorkPartyScheduler,
-        "permaculture-planner": PermaculturePlanner,
-        "education-pathfinder": EducationPathfinder,
-        "inventory-agent": InventoryAgent,
-        "conquest-of-bread": ConquestOfBreadAgent,
-        "conscientization": ConscientizationAgent,
-        "counter-power": CounterPowerAgent,
-    }
+    agent_classes = AGENT_CLASSES
 
     agent_class = agent_classes.get(agent_name)
     if not agent_class:
@@ -522,18 +483,7 @@ async def run_agent(agent_name: str, context: Optional[Dict] = None, _caller: Us
             ]
         }
     """
-    agent_classes = {
-        "commons-router": CommonsRouterAgent,
-        "mutual-aid-matchmaker": MutualAidMatchmaker,
-        "perishables-dispatcher": PerishablesDispatcher,
-        "work-party-scheduler": WorkPartyScheduler,
-        "permaculture-planner": PermaculturePlanner,
-        "education-pathfinder": EducationPathfinder,
-        "inventory-agent": InventoryAgent,
-        "conquest-of-bread": ConquestOfBreadAgent,
-        "conscientization": ConscientizationAgent,
-        "counter-power": CounterPowerAgent,
-    }
+    agent_classes = AGENT_CLASSES
 
     agent_class = agent_classes.get(agent_name)
     if not agent_class:
