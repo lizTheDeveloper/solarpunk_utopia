@@ -500,7 +500,8 @@ class VFClient:
         query += " ORDER BY m.created_at DESC"
 
         if limit:
-            query += f" LIMIT {limit}"
+            query += " LIMIT ?"
+            params.append(int(limit))
 
         cursor = self.conn.cursor()
         rows = cursor.execute(query, tuple(params)).fetchall()
@@ -570,7 +571,8 @@ class VFClient:
         query += " ORDER BY e.created_at DESC"
 
         if limit:
-            query += f" LIMIT {limit}"
+            query += " LIMIT ?"
+            params.append(int(limit))
 
         cursor = self.conn.cursor()
         rows = cursor.execute(query, tuple(params)).fetchall()
