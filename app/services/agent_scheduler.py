@@ -21,6 +21,7 @@ from app.agents import (
     InventoryAgent,
 )
 from app.llm import get_llm_client, LLMConfig
+from app.llm.client import LLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class AgentScheduler:
         self,
         agents: Optional[List[BaseAgent]] = None,
         llm_config: Optional[LLMConfig] = None,
+        llm_client: Optional[LLMClient] = None,
     ):
         """
         Initialize scheduler.
@@ -50,9 +52,14 @@ class AgentScheduler:
         Args:
             agents: List of agents to schedule (defaults to all 7 agents)
             llm_config: LLM configuration (defaults to env vars)
+            llm_client: Pre-built LLM client to inject (used as-is when
+                provided; otherwise one is built from llm_config)
         """
         self.llm_config = llm_config or LLMConfig.from_env()
-        self.llm_client = get_llm_client(self.llm_config)
+        if llm_client is not None:
+            self.llm_client = llm_client
+        else:
+            self.llm_client = get_llm_client(self.llm_config)
 
         # Initialize agents with LLM client
         self.agents = agents or self._create_default_agents()

@@ -110,7 +110,7 @@ async def verify_duress_pin(
     CRITICAL: This endpoint should be called during authentication.
     If it returns true, activate decoy mode and send burn notice.
     """
-    is_duress = service.verify_duress_pin(user_id, pin)
+    is_duress = await service.verify_duress_pin(user_id, pin)
     return {
         "is_duress": is_duress,
         "action": "activate_decoy_mode" if is_duress else None
@@ -271,7 +271,7 @@ async def create_burn_notice(
     - Flag your recent vouches
     - Notify your vouch chain
     """
-    notice = service.create_burn_notice(user_id, request.reason)
+    notice = await service.create_burn_notice(user_id, request.reason)
     return {
         "success": True,
         "notice": {

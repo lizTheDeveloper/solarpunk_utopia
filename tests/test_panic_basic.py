@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Basic test for panic features - no pytest required"""
+import asyncio
 import os
 import tempfile
 import sys
@@ -10,7 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from app.services.panic_service import PanicService
 
 
-def test_basic_panic_features():
+async def test_basic_panic_features():
     """Test basic panic features functionality."""
     print("Testing Panic Features...")
     print("=" * 60)
@@ -31,11 +32,11 @@ def test_basic_panic_features():
         assert config.enabled is True, "Duress PIN should be enabled"
         print("   ✓ Duress PIN set successfully")
 
-        is_duress = service.verify_duress_pin(user_id, duress_pin)
+        is_duress = await service.verify_duress_pin(user_id, duress_pin)
         assert is_duress is True, "Should verify correct duress PIN"
         print("   ✓ Duress PIN verified")
 
-        is_duress = service.verify_duress_pin(user_id, "wrong")
+        is_duress = await service.verify_duress_pin(user_id, "wrong")
         assert is_duress is False, "Should reject wrong PIN"
         print("   ✓ Wrong PIN rejected")
 
@@ -72,12 +73,12 @@ def test_basic_panic_features():
         # Test 5: Burn Notice
         print("\n5. Testing Burn Notice...")
         user_id_4 = "test-user-4"
-        notice = service.create_burn_notice(user_id_4, "manual_trigger")
+        notice = await service.create_burn_notice(user_id_4, "manual_trigger")
         assert notice.user_id == user_id_4, "Burn notice should be for correct user"
         assert notice.reason == "manual_trigger", "Burn notice should have correct reason"
         print(f"   ✓ Burn notice created: {notice.id}")
 
-        success = service.resolve_burn_notice(user_id_4, notice.id)
+        success = await service.resolve_burn_notice(user_id_4, notice.id)
         assert success is True, "Should resolve burn notice"
         print("   ✓ Burn notice resolved")
 
@@ -123,7 +124,7 @@ def test_basic_panic_features():
 
 if __name__ == "__main__":
     try:
-        test_basic_panic_features()
+        asyncio.run(test_basic_panic_features())
     except AssertionError as e:
         print(f"\n✗ TEST FAILED: {e}")
         sys.exit(1)

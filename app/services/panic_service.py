@@ -343,6 +343,11 @@ class PanicService:
                 cursor.execute("DELETE FROM user_keys WHERE user_id = ?", (user_id,))
 
             wiped_types.append("private_keys")
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                # No user_keys table means no stored private key: the
+                # "no private keys remain" postcondition already holds.
+                wiped_types.append("private_keys")
         except Exception as e:
             # Log error but continue with other wipes
             print(f"Error wiping private keys: {e}")
@@ -353,7 +358,9 @@ class PanicService:
             cursor.execute("DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?",
                           (user_id, user_id))
             wiped_types.append("messages")
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                wiped_types.append("messages")
             pass  # Table might not exist
 
         # 3. Wipe vouch data
@@ -361,14 +368,18 @@ class PanicService:
             cursor.execute("DELETE FROM vouches WHERE voucher_id = ? OR vouchee_id = ?",
                           (user_id, user_id))
             wiped_types.append("vouches")
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                wiped_types.append("vouches")
             pass
 
         # 4. Wipe local trust scores
         try:
             cursor.execute("DELETE FROM trust_scores WHERE user_id = ?", (user_id,))
             wiped_types.append("local_trust")
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                wiped_types.append("local_trust")
             pass
 
         # 5. Wipe offer/need history
@@ -376,7 +387,9 @@ class PanicService:
             cursor.execute("DELETE FROM offers WHERE creator_id = ?", (user_id,))
             cursor.execute("DELETE FROM needs WHERE creator_id = ?", (user_id,))
             wiped_types.append("offers")
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                wiped_types.append("offers")
             pass
 
         # 6. Wipe exchange records
@@ -384,21 +397,27 @@ class PanicService:
             cursor.execute("DELETE FROM exchanges WHERE provider_id = ? OR receiver_id = ?",
                           (user_id, user_id))
             wiped_types.append("exchanges")
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                wiped_types.append("exchanges")
             pass
 
         # 7. Wipe attestation claims
         try:
             cursor.execute("DELETE FROM attestation_claims WHERE user_id = ?", (user_id,))
             wiped_types.append("attestations")
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                wiped_types.append("attestations")
             pass
 
         # 8. Wipe cell membership
         try:
             cursor.execute("DELETE FROM cell_members WHERE user_id = ?", (user_id,))
             wiped_types.append("cell_membership")
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if "no such table" in str(e).lower():
+                wiped_types.append("cell_membership")
             pass
 
         conn.commit()

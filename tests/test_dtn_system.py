@@ -13,10 +13,7 @@ Tests:
 
 import asyncio
 import sys
-from datetime import datetime, timedelta
-
-# Add app to path
-sys.path.insert(0, '/Users/annhoward/src/solarpunk_utopia')
+from datetime import datetime, timedelta, timezone
 
 from app.models import Bundle, BundleCreate, Priority, Audience, Topic, QueueName
 from app.services import CryptoService, BundleService, TTLService, CacheService, ForwardingService
@@ -111,7 +108,7 @@ async def test_ttl_enforcement():
     bundle_service = BundleService(crypto)
 
     # Create expired bundle (expires 1 hour ago)
-    now = datetime.now(datetime.UTC)
+    now = datetime.now(timezone.utc)
     expired_time = now - timedelta(hours=1)
 
     bundle_create = BundleCreate(
