@@ -237,24 +237,45 @@ class CareOutreachService:
         """
         import uuid
         from pathlib import Path
-        import sqlite3
-        import sys
 
         # Import VF components
+        from valueflows_node.app.database import VFDatabase
+        from valueflows_node.app.models.vf.agent import Agent, AgentType
         from valueflows_node.app.models.vf.listing import Listing, ListingType
         from valueflows_node.app.models.vf.resource_spec import ResourceCategory
+        from valueflows_node.app.repositories.vf.agent_repo import AgentRepository
         from valueflows_node.app.repositories.vf.listing_repo import ListingRepository
         from valueflows_node.app.repositories.vf.resource_spec_repo import ResourceSpecRepository
 
-        # Connect to ValueFlows database
+        # Connect to ValueFlows database (same file the ValueFlows node uses)
         vf_db_path = str(Path(__file__).parent.parent.parent / "valueflows_node" / "app" / "database" / "valueflows.db")
-        conn = sqlite3.connect(vf_db_path)
-        conn.row_factory = sqlite3.Row
+        vf_db = VFDatabase(vf_db_path)
+        conn = vf_db.connect()
+
+        # The DB file is only created when the ValueFlows node starts up;
+        # initialize the schema if that hasn't happened yet (idempotent).
+        existing_tables = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        if "resource_specs" not in existing_tables:
+            vf_db.initialize_schema()
 
         try:
             listing_repo = ListingRepository(conn)
             resource_spec_repo = ResourceSpecRepository(conn)
+            agent_repo = AgentRepository(conn)
             resources_connected = []
+
+            # Need listings reference the assessed user as a VF agent
+            if not agent_repo.exists(assessment.user_id):
+                agent_repo.create(Agent(
+                    id=assessment.user_id,
+                    name=assessment.user_id,
+                    agent_type=AgentType.PERSON,
+                    description="Community member, added by care outreach",
+                ))
 
             # Create needs based on assessment
             if assessment.housing_insecure:
@@ -263,8 +284,11 @@ class CareOutreachService:
                 if specs:
                     spec_id = specs[0].id
                 else:
-                    # Use a generic ID - in production, ensure resource specs exist
-                    spec_id = "housing-general"
+                    # No housing spec exists yet - create the generic one
+                    spec_id = self._ensure_resource_spec(
+                        resource_spec_repo, "housing-general",
+                        "Safe Housing (general)", ResourceCategory.HOUSING
+                    )
 
                 listing = Listing(
                     id=str(uuid.uuid4()),
@@ -284,7 +308,10 @@ class CareOutreachService:
 
             if assessment.food_insecure:
                 specs = resource_spec_repo.find_by_category(ResourceCategory.FOOD)
-                spec_id = specs[0].id if specs else "food-general"
+                spec_id = specs[0].id if specs else self._ensure_resource_spec(
+                    resource_spec_repo, "food-general",
+                    "Food Access (general)", ResourceCategory.FOOD
+                )
 
                 listing = Listing(
                     id=str(uuid.uuid4()),
@@ -304,7 +331,10 @@ class CareOutreachService:
 
             if assessment.employment_unstable:
                 specs = resource_spec_repo.find_by_category(ResourceCategory.LABOR)
-                spec_id = specs[0].id if specs else "work-general"
+                spec_id = specs[0].id if specs else self._ensure_resource_spec(
+                    resource_spec_repo, "work-general",
+                    "Work Opportunity (general)", ResourceCategory.LABOR
+                )
 
                 listing = Listing(
                     id=str(uuid.uuid4()),
@@ -323,10 +353,15 @@ class CareOutreachService:
                 resources_connected.append("work")
 
             if assessment.healthcare_access:
+                spec_id = self._ensure_resource_spec(
+                    resource_spec_repo, "healthcare-general",
+                    "Healthcare Access (general)", ResourceCategory.OTHER
+                )
+
                 listing = Listing(
                     id=str(uuid.uuid4()),
                     listing_type=ListingType.NEED,
-                    resource_spec_id="healthcare-general",
+                    resource_spec_id=spec_id,
                     agent_id=assessment.user_id,
                     anonymous=True,
                     location_id=None,
@@ -341,10 +376,15 @@ class CareOutreachService:
 
             if assessment.isolated:
                 # Create need for community connection
+                spec_id = self._ensure_resource_spec(
+                    resource_spec_repo, "community-connection",
+                    "Community Connection (general)", ResourceCategory.OTHER
+                )
+
                 listing = Listing(
                     id=str(uuid.uuid4()),
                     listing_type=ListingType.NEED,
-                    resource_spec_id="community-connection",
+                    resource_spec_id=spec_id,
                     agent_id=assessment.user_id,
                     anonymous=True,
                     location_id=None,
@@ -364,6 +404,23 @@ class CareOutreachService:
             conn.commit()
         finally:
             conn.close()
+
+    def _ensure_resource_spec(self, resource_spec_repo, spec_id: str, name: str, category) -> str:
+        """Ensure a generic resource spec exists so a need can reference it.
+
+        Returns the spec id, creating the spec if it doesn't exist yet.
+        """
+        from valueflows_node.app.models.vf.resource_spec import ResourceSpec
+
+        if not resource_spec_repo.exists(spec_id):
+            resource_spec_repo.create(ResourceSpec(
+                id=spec_id,
+                name=name,
+                category=category,
+                description="Generic resource spec created by care outreach",
+                default_unit="unit",
+            ))
+        return spec_id
 
     # --- Access Level Determination ---
 

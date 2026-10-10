@@ -6,14 +6,14 @@ No gatekeepers. Individuals control their own visibility.
 """
 from typing import List, Optional
 import math
-from app.models.sharing_preference import (
+from ..models.sharing_preference import (
     SharingPreference,
     SharingPreferenceCreate,
     VisibilityLevel,
 )
-from app.repositories.sharing_preference_repo import SharingPreferenceRepository
-from app.services.web_of_trust_service import WebOfTrustService
-from app.database.vouch_repository import VouchRepository
+from ..repositories.sharing_preference_repo import SharingPreferenceRepository
+from .web_of_trust_service import WebOfTrustService
+from ..database.vouch_repository import VouchRepository
 
 
 class InterCommunityService:
