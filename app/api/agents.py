@@ -10,7 +10,7 @@ Provides:
 from app.auth.middleware import require_steward
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Depends
@@ -75,6 +75,37 @@ class AgentSettingsResponse(BaseModel):
 class AgentStatsResponse(BaseModel):
     """Response for agent statistics"""
     stats: Dict
+
+
+def _next_scheduled_run(
+    enabled: bool,
+    last_run: Optional[str],
+    run_interval_seconds: int,
+) -> Optional[str]:
+    """
+    Compute the agent's next scheduled run time as an ISO-8601 string.
+
+    An enabled agent that has never run is due immediately, so it returns
+    the current time. An enabled agent with a recorded last_run is due at
+    last_run + run_interval_seconds. A disabled agent has no scheduled run
+    and returns None. Returns None when last_run cannot be parsed.
+    """
+    if not enabled:
+        return None
+
+    if last_run is None:
+        return datetime.now(timezone.utc).isoformat()
+
+    try:
+        last = datetime.fromisoformat(last_run)
+    except (ValueError, TypeError):
+        logger.warning(f"Unparseable last_run {last_run!r}; no next run derived")
+        return None
+
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+
+    return (last + timedelta(seconds=run_interval_seconds)).isoformat()
 
 
 # Endpoints
@@ -655,16 +686,21 @@ async def list_agents(_caller: User = Depends(require_auth)) -> Dict:
         # Get stats (last run, etc)
         stats = await stats_repo.get_stats(agent_name)
 
+        enabled = settings.get("enabled", True)
+        run_interval_seconds = settings.get("check_interval_seconds", 3600)
+
         agents.append({
             "id": agent_name,
             "type": config["type"],
             "name": config["name"],
             "description": config["description"],
-            "enabled": settings.get("enabled", True),
+            "enabled": enabled,
             "opt_in": settings.get("opt_in", True),
             "last_run": stats.last_run,
-            "next_scheduled_run": None,  # TODO: implement scheduling
-            "run_interval_seconds": settings.get("check_interval_seconds", 3600),
+            "next_scheduled_run": _next_scheduled_run(
+                enabled, stats.last_run, run_interval_seconds
+            ),
+            "run_interval_seconds": run_interval_seconds,
             "config": settings
         })
 
