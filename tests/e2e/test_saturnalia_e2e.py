@@ -106,8 +106,11 @@ class TestSaturnaliaE2E:
         # Verify: Next event scheduled for ~1 year from now
         assert config.next_scheduled_start is not None
         now = datetime.now(UTC)
-        days_until = (config.next_scheduled_start - now).days
-        assert 350 <= days_until <= 380  # 365 ± 15 days
+        # Measure in fractional days: an integer .days reading truncates the
+        # sub-day elapsed between creation and this check, which made the
+        # 350-day lower bound unreachable when the jitter draw was -15.
+        days_until = (config.next_scheduled_start - now).total_seconds() / 86400
+        assert 349.5 <= days_until <= 380.5  # 365 ± 15 days
 
     def test_manual_trigger_saturnalia_event(self):
         """
@@ -620,5 +623,6 @@ class TestSaturnaliaE2E:
 
         # Verify: Next scheduled event recalculated for quarterly
         now = datetime.now(UTC)
-        days_until = (updated.next_scheduled_start - now).days
-        assert 83 <= days_until <= 97  # 90 ± 7 days
+        # Fractional days for the same reason as the annual check above.
+        days_until = (updated.next_scheduled_start - now).total_seconds() / 86400
+        assert 82.5 <= days_until <= 97.5  # 90 ± 7 days

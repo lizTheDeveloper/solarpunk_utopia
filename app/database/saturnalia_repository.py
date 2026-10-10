@@ -121,6 +121,17 @@ class SaturnaliaRepository:
 
         return self._row_to_config(row)
 
+    def get_enabled_configs(self) -> List[SaturnaliaConfig]:
+        """Get all enabled configurations."""
+        conn = self._get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("SELECT * FROM saturnalia_config WHERE enabled = 1")
+        rows = cursor.fetchall()
+        conn.close()
+
+        return [self._row_to_config(row) for row in rows]
+
     def update_config(self, config: SaturnaliaConfig) -> SaturnaliaConfig:
         """Update a configuration."""
         conn = self._get_connection()
@@ -267,36 +278,96 @@ class SaturnaliaRepository:
         conn.close()
         return event
 
+    # ===== Cell Membership (steward integration) =====
+
+    def cell_membership_table_exists(self) -> bool:
+        """Whether this database has the cells system (cell_memberships).
+
+        Saturnalia can run on databases without the cells system; in that
+        case there are no cell roles to swap.
+        """
+        conn = self._get_connection()
+        row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cell_memberships'"
+        ).fetchone()
+        conn.close()
+        return row is not None
+
+    def get_cell_stewards(self, cell_id: str) -> List[str]:
+        """Active steward user IDs of a cell."""
+        conn = self._get_connection()
+        rows = conn.execute(
+            "SELECT user_id FROM cell_memberships "
+            "WHERE cell_id = ? AND role = 'steward' AND is_active = 1",
+            (cell_id,),
+        ).fetchall()
+        conn.close()
+        return [row["user_id"] for row in rows]
+
+    def get_cell_member_candidates(self, cell_id: str) -> List[str]:
+        """Active non-steward member user IDs of a cell."""
+        conn = self._get_connection()
+        rows = conn.execute(
+            "SELECT user_id FROM cell_memberships "
+            "WHERE cell_id = ? AND role != 'steward' AND is_active = 1",
+            (cell_id,),
+        ).fetchall()
+        conn.close()
+        return [row["user_id"] for row in rows]
+
     # ===== Role Swaps =====
 
-    def create_role_swap(self, swap: SaturnaliaRoleSwap) -> SaturnaliaRoleSwap:
-        """Create a new role swap."""
+    def activate_role_swap(self, swap: SaturnaliaRoleSwap) -> SaturnaliaRoleSwap:
+        """Record a role swap and apply it to the cell's memberships.
+
+        The original role holder is demoted to plain member and the
+        temporary user takes over the role for the event duration.
+        Membership changes and the swap record are written atomically.
+        """
         conn = self._get_connection()
         cursor = conn.cursor()
-
-        cursor.execute("""
-            INSERT INTO saturnalia_role_swaps (
-                id, event_id,
-                original_user_id, original_role,
-                temporary_user_id,
-                scope_type, scope_id,
-                status, swapped_at, restored_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            swap.id,
-            swap.event_id,
-            swap.original_user_id,
-            swap.original_role,
-            swap.temporary_user_id,
-            swap.scope_type,
-            swap.scope_id,
-            swap.status.value,
-            swap.swapped_at.isoformat(),
-            swap.restored_at.isoformat() if swap.restored_at else None,
-        ))
-
-        conn.commit()
-        conn.close()
+        try:
+            if (
+                swap.scope_type == "cell"
+                and swap.scope_id
+                and self._table_exists(cursor, "cell_memberships")
+            ):
+                cursor.execute(
+                    "UPDATE cell_memberships SET role = 'member' "
+                    "WHERE cell_id = ? AND user_id = ? AND is_active = 1",
+                    (swap.scope_id, swap.original_user_id),
+                )
+                cursor.execute(
+                    "UPDATE cell_memberships SET role = ? "
+                    "WHERE cell_id = ? AND user_id = ? AND is_active = 1",
+                    (swap.original_role, swap.scope_id, swap.temporary_user_id),
+                )
+            cursor.execute("""
+                INSERT INTO saturnalia_role_swaps (
+                    id, event_id,
+                    original_user_id, original_role,
+                    temporary_user_id,
+                    scope_type, scope_id,
+                    status, swapped_at, restored_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                swap.id,
+                swap.event_id,
+                swap.original_user_id,
+                swap.original_role,
+                swap.temporary_user_id,
+                swap.scope_type,
+                swap.scope_id,
+                swap.status.value,
+                swap.swapped_at.isoformat(),
+                swap.restored_at.isoformat() if swap.restored_at else None,
+            ))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
         return swap
 
     def get_active_swaps_for_event(self, event_id: str) -> List[SaturnaliaRoleSwap]:
@@ -313,20 +384,71 @@ class SaturnaliaRepository:
 
         return [self._row_to_role_swap(row) for row in rows]
 
-    def restore_role_swap(self, swap_id: str) -> None:
-        """Restore a role swap (mark as restored)."""
+    def get_role_swaps_for_event(self, event_id: str) -> List[SaturnaliaRoleSwap]:
+        """Get all role swaps for an event, regardless of status."""
         conn = self._get_connection()
         cursor = conn.cursor()
 
-        cursor.execute("""
-            UPDATE saturnalia_role_swaps SET
-                status = ?,
-                restored_at = ?
-            WHERE id = ?
-        """, (SwapStatus.RESTORED.value, datetime.now(UTC).isoformat(), swap_id))
-
-        conn.commit()
+        cursor.execute(
+            "SELECT * FROM saturnalia_role_swaps WHERE event_id = ?",
+            (event_id,)
+        )
+        rows = cursor.fetchall()
         conn.close()
+
+        return [self._row_to_role_swap(row) for row in rows]
+
+    def restore_role_swap(self, swap_id: str) -> None:
+        """Undo a role swap in the cell's memberships and mark it RESTORED."""
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "SELECT * FROM saturnalia_role_swaps WHERE id = ?",
+                (swap_id,)
+            )
+            row = cursor.fetchone()
+            if not row:
+                return
+
+            if (
+                row["scope_type"] == "cell"
+                and row["scope_id"]
+                and self._table_exists(cursor, "cell_memberships")
+            ):
+                cursor.execute(
+                    "UPDATE cell_memberships SET role = ? "
+                    "WHERE cell_id = ? AND user_id = ? AND is_active = 1",
+                    (row["original_role"], row["scope_id"], row["original_user_id"]),
+                )
+                cursor.execute(
+                    "UPDATE cell_memberships SET role = 'member' "
+                    "WHERE cell_id = ? AND user_id = ? AND is_active = 1",
+                    (row["scope_id"], row["temporary_user_id"]),
+                )
+
+            cursor.execute("""
+                UPDATE saturnalia_role_swaps SET
+                    status = ?,
+                    restored_at = ?
+                WHERE id = ?
+            """, (SwapStatus.RESTORED.value, datetime.now(UTC).isoformat(), swap_id))
+
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _table_exists(cursor: sqlite3.Cursor, table: str) -> bool:
+        """Check whether a table exists in this database."""
+        row = cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        return row is not None
 
     # ===== Opt-Outs =====
 
