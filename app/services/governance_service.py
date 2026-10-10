@@ -242,15 +242,16 @@ class GovernanceService:
 
 
 # Dependency injection helper
-def get_governance_service(db_path: Optional[str] = None) -> GovernanceService:
-    """Get governance service instance.
-
-    Uses the same database as the rest of the app: the DB_PATH environment
-    variable when set (as app.database.db.get_db does), otherwise the
-    app's standard data file. That is the database the cells API writes
-    cell_memberships rows into, so eligible voters are real cell members.
-    """
+def build_governance_service(db_path: Optional[str] = None) -> GovernanceService:
+    """Build a governance service on the app database (DB_PATH env var, else
+    the app's standard data file) — the one the cells API writes
+    cell_memberships into, so eligible voters are real cell members."""
     if db_path is None:
         db_path = os.environ.get("DB_PATH") or str(DB_PATH)
-    repo = GovernanceRepository(db_path)
-    return GovernanceService(repo)
+    return GovernanceService(GovernanceRepository(db_path))
+
+
+def get_governance_service() -> GovernanceService:
+    """FastAPI dependency. Takes no parameters on purpose: any parameter here
+    would become a client-controlled query parameter (e.g. ?db_path=)."""
+    return build_governance_service()

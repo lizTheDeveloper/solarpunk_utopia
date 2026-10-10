@@ -65,3 +65,15 @@ def test_create_vote_endpoint_mounted_and_uses_real_membership(
     )
     assert resp.status_code == 200, resp.text
     assert set(resp.json()["eligible_voters"]) == EXPECTED_VOTERS
+
+
+def test_governance_routes_do_not_accept_a_db_path_parameter():
+    """A client must never be able to choose which database file the server opens."""
+    from app.main import app
+    from fastapi.routing import APIRoute
+    for route in app.routes:
+        if isinstance(route, APIRoute) and "/governance" in route.path:
+            names = {p.name for p in route.dependant.query_params}
+            for dep in route.dependant.dependencies:
+                names |= {p.name for p in dep.query_params}
+            assert "db_path" not in names, f"{route.path} exposes db_path"
