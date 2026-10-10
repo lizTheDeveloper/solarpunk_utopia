@@ -3,7 +3,6 @@ API endpoints for Steward Dashboard
 
 Provides cell leaders with visibility into cell health and pending actions.
 """
-from app.auth.models import User
 from app.auth.middleware import require_user_id
 
 from fastapi import APIRouter, HTTPException, Depends
@@ -15,7 +14,6 @@ import aiosqlite
 from pathlib import Path
 
 from ..database import get_db
-from .cells import get_current_user
 
 router = APIRouter(prefix="/steward", tags=["steward"])
 
