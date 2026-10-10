@@ -46,6 +46,7 @@ async def init_discovery_db() -> None:
             generated_at TEXT NOT NULL,
             expires_at TEXT NOT NULL,
             cached_at TEXT NOT NULL,
+            last_accessed_at TEXT NOT NULL,
 
             -- Statistics
             entry_count INTEGER NOT NULL,
@@ -58,6 +59,21 @@ async def init_discovery_db() -> None:
         )
     """)
 
+    # Migrate existing databases: add last_accessed_at (LRU tracking)
+    cursor = await _db_connection.execute("PRAGMA table_info(cached_indexes)")
+    columns = {row[1] for row in await cursor.fetchall()}
+    if "last_accessed_at" not in columns:
+        await _db_connection.execute("""
+            ALTER TABLE cached_indexes
+            ADD COLUMN last_accessed_at TEXT
+        """)
+        # Backfill from cache time so existing rows have a sane LRU order
+        await _db_connection.execute("""
+            UPDATE cached_indexes
+            SET last_accessed_at = cached_at
+            WHERE last_accessed_at IS NULL
+        """)
+
     # Create indexes for efficient queries
     await _db_connection.execute("""
         CREATE INDEX IF NOT EXISTS idx_cached_indexes_node_type
@@ -67,6 +83,11 @@ async def init_discovery_db() -> None:
     await _db_connection.execute("""
         CREATE INDEX IF NOT EXISTS idx_cached_indexes_expires
         ON cached_indexes(expires_at)
+    """)
+
+    await _db_connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_cached_indexes_last_accessed
+        ON cached_indexes(last_accessed_at)
     """)
 
     await _db_connection.execute("""
