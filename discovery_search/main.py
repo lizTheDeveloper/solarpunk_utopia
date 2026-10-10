@@ -199,15 +199,32 @@ async def health():
     """Health check endpoint"""
     global cache_manager, index_publisher
 
-    cache_stats = await cache_manager.get_cache_stats() if cache_manager else {}
+    degraded = False
+    cache_stats = {}
+    cache_error = None
+
+    if cache_manager:
+        try:
+            cache_stats = await cache_manager.get_cache_stats()
+        except Exception as e:
+            # Cache database unavailable: report degraded honestly
+            # instead of silently presenting empty stats as healthy.
+            degraded = True
+            cache_error = str(e)
+            logger.error(f"Health check: cache stats unavailable: {e}")
+
+    cache_section = {
+        "status": "unavailable" if degraded else "ok",
+        "total_indexes": cache_stats.get("total_indexes", 0),
+        "unique_nodes": cache_stats.get("unique_nodes", 0),
+        "usage_percent": cache_stats.get("usage_percent", 0),
+    }
+    if cache_error:
+        cache_section["error"] = cache_error
 
     return {
-        "status": "healthy",
-        "cache": {
-            "total_indexes": cache_stats.get("total_indexes", 0),
-            "unique_nodes": cache_stats.get("unique_nodes", 0),
-            "usage_percent": cache_stats.get("usage_percent", 0),
-        },
+        "status": "degraded" if degraded else "healthy",
+        "cache": cache_section,
         "services": {
             "index_publisher": "running" if index_publisher else "stopped",
             "query_handler": "initialized" if query_handler else "not initialized",

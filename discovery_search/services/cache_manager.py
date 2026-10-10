@@ -190,23 +190,23 @@ class SpeculativeCacheManager:
 
         Returns:
             Dictionary with cache stats
+
+        Raises:
+            sqlite3.OperationalError (or other DB errors) if the cache
+            database is unavailable; callers (API layer) translate
+            these into HTTP 500.
         """
-        try:
-            stats = await IndexCacheDB.get_cache_stats()
+        stats = await IndexCacheDB.get_cache_stats()
 
-            # Add budget information
-            stats["max_cache_bytes"] = self.max_cache_bytes
-            stats["max_cache_mb"] = self.max_cache_bytes / (1024 * 1024)
+        # Add budget information
+        stats["max_cache_bytes"] = self.max_cache_bytes
+        stats["max_cache_mb"] = self.max_cache_bytes / (1024 * 1024)
 
-            current_bytes = stats.get("total_bytes", 0)
-            stats["usage_percent"] = (current_bytes / self.max_cache_bytes * 100) if self.max_cache_bytes > 0 else 0
-            stats["is_over_budget"] = current_bytes > self.max_cache_bytes
+        current_bytes = stats.get("total_bytes", 0)
+        stats["usage_percent"] = (current_bytes / self.max_cache_bytes * 100) if self.max_cache_bytes > 0 else 0
+        stats["is_over_budget"] = current_bytes > self.max_cache_bytes
 
-            return stats
-
-        except Exception as e:
-            logger.error(f"Error getting cache stats: {e}")
-            return {}
+        return stats
 
     async def clear_cache(self) -> int:
         """
