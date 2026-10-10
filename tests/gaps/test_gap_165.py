@@ -123,7 +123,18 @@ def test_near_listing_returned_with_populated_distance_km(client):
     assert "listing:x" in by_id
     distance_km = by_id["listing:x"]["distance_km"]
     assert distance_km is not None
-    assert 9.0 < distance_km < 11.0
+    # Reported as a coarse band (privacy: no trilateration), rounded up from ~10 km
+    assert distance_km in (10.0, 25.0)
+
+
+def test_distance_is_banded_not_exact(client):
+    """Exact distances would let a viewer trilaterate where someone lives."""
+    from valueflows_node.app.api.vf.discovery import DISTANCE_BANDS_KM
+    by_id = _results_by_listing_id(client, {"user_id": "agent:v", "max_distance_km": 5000})
+    for result in by_id.values():
+        d = result["distance_km"]
+        if d is not None:
+            assert d in DISTANCE_BANDS_KM or d % 1000 == 0, f"distance {d} is not a coarse band"
 
 
 def test_far_listing_excluded_by_max_distance_km(client):
@@ -138,4 +149,4 @@ def test_far_listing_excluded_by_max_distance_km(client):
         client, {"user_id": "agent:v", "max_distance_km": 250}
     )
     assert "listing:y" in wider
-    assert 199.0 < wider["listing:y"]["distance_km"] < 201.0
+    assert wider["listing:y"]["distance_km"] == 250.0  # ~200 km, reported as its band

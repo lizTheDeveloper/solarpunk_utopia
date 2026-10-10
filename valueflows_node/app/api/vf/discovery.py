@@ -51,6 +51,19 @@ def get_listing_repo() -> ListingRepository:
     return ListingRepository(db.conn)
 
 
+# Distances are reported as coarse bands, never exact: exact distances from
+# several known viewpoints would let anyone trilaterate where a person lives.
+DISTANCE_BANDS_KM = (1, 2, 5, 10, 25, 50, 100, 250, 500, 1000)
+
+
+def _coarse_distance_km(distance_km: float) -> float:
+    """Round a distance UP to the next band boundary (beyond the last band, to the next 1000 km)."""
+    for band in DISTANCE_BANDS_KM:
+        if distance_km <= band:
+            return float(band)
+    return float(-(-distance_km // 1000) * 1000)
+
+
 def _community_ids_for_user(conn: sqlite3.Connection, user_id: str) -> List[str]:
     """Community memberships for a user (empty when none or table absent)."""
     try:
@@ -186,6 +199,10 @@ async def discover_resources(
             distance_km = service._calculate_distance_km(
                 viewer_lat, viewer_lon, creator_lat, creator_lon
             )
+            # Filter on the exact distance; only ever report the coarse band.
+            if max_distance_km is not None and distance_km > max_distance_km:
+                continue
+            distance_km = _coarse_distance_km(distance_km)
 
         visible_results.append(
             DiscoveryResult(
@@ -202,15 +219,9 @@ async def discover_resources(
         if (result.trust_score or 0) >= min_trust
     ]
 
-    # Apply distance filter. Listings without known location data can't be
-    # measured, so they are kept rather than silently dropped or given a
-    # fake distance.
-    if max_distance_km is not None:
-        visible_results = [
-            result for result in visible_results
-            if result.distance_km is None or result.distance_km <= max_distance_km
-        ]
-
+    # (max_distance_km was applied above on exact distances. Listings without
+    # known location data can't be measured, so they are kept rather than
+    # silently dropped or given a fake distance.)
     return visible_results
 
 
