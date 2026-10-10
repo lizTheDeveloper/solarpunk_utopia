@@ -7,7 +7,7 @@ from app.auth.models import User
 from app.auth.middleware import require_auth
 from app.auth.middleware import require_user_id
 
-from fastapi import APIRouter, HTTPException, Depends, Header
+from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Optional
 from pydantic import BaseModel
 from datetime import datetime, timedelta
@@ -54,29 +54,6 @@ class CreateCellRequest(BaseModel):
 
 class InviteToCellRequest(BaseModel):
     invitee_id: str
-
-
-# Helper to get current user from auth header
-async def get_current_user(authorization: Optional[str] = Header(None)) -> str:
-    """Extract user ID from authorization header"""
-    if not authorization:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    # Simple bearer token extraction
-    # In production, validate JWT token here
-    token = authorization.replace("Bearer ", "")
-
-    db = await get_db()
-    cursor = await db.execute(
-        "SELECT user_id FROM sessions WHERE token = ? AND expires_at > datetime('now')",
-        (token,)
-    )
-    row = await cursor.fetchone()
-
-    if not row:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-    return row[0]
 
 
 @router.post("/", response_model=Cell)
