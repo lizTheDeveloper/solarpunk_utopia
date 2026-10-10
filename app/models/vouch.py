@@ -38,9 +38,16 @@ class VouchRequest(BaseModel):
 
 
 class RevocationRequest(BaseModel):
-    """Request to revoke a vouch (compromise detected)."""
+    """Request to revoke a vouch.
+
+    GAP-105: reason is optional — within the 48h cooloff window a vouch
+    can be revoked without a reason (grace for mistakes/coercion).
+    After the cooloff, the endpoint requires a reason.
+    """
     vouch_id: str = Field(description="ID of vouch to revoke")
-    reason: str = Field(description="Why this vouch is being revoked")
+    reason: Optional[str] = Field(
+        default=None, description="Why this vouch is being revoked (optional within cooloff)"
+    )
 
 
 class TrustScore(BaseModel):

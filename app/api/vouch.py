@@ -147,7 +147,7 @@ async def revoke_vouch(
     Requires:
     - You must be the voucher (can't revoke someone else's vouch)
     """
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, UTC
     from app.models.vouch import VOUCH_COOLOFF_HOURS
 
     vouch = repo.get_vouch(request.vouch_id)
