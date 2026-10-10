@@ -106,19 +106,18 @@ def get_economic_withdrawal_service() -> EconomicWithdrawalService:
 @router.post("/campaigns/create")
 async def create_campaign(
     request: CreateCampaignRequest,
-    user_id: str = Depends(get_current_user),
+    user: User = Depends(require_steward),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Create a new economic withdrawal campaign (stewards only).
 
     Campaigns coordinate collective action to redirect spending from
     extractive corporations to regenerative community systems.
-    """
-    # Verify user is steward
-    await require_steward(user_id)
 
+    GAP-120/GAP-134: Steward verification via trust score >= 0.9
+    """
     campaign = service.create_campaign(
-        created_by=user_id,
+        created_by=user.id,
         campaign_type=request.campaign_type,
         name=request.name,
         description=request.description,
