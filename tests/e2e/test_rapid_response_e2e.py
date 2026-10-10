@@ -242,7 +242,7 @@ class TestRapidResponseE2E:
 
         # ===== Step 6: Coordinator posts de-escalation update =====
         with freeze_time("2025-12-19T10:30:00Z"):
-            update = self.service.add_update(
+            update = await self.service.add_update(
                 alert_id=alert.id,
                 posted_by=bob_id,
                 update_type="de-escalation",
@@ -260,7 +260,7 @@ class TestRapidResponseE2E:
 
         # ===== Step 7: Coordinator resolves alert =====
         with freeze_time("2025-12-19T11:00:00Z"):
-            resolved_alert = self.service.resolve_alert(
+            resolved_alert = await self.service.resolve_alert(
                 alert_id=alert.id,
                 coordinator_id=bob_id,
                 resolution_notes="ICE agents departed, workers safe, no arrests made"
@@ -355,7 +355,7 @@ class TestRapidResponseE2E:
             frozen_time.move_to("2025-12-19T10:06:00Z")
 
             # Process auto-downgrade
-            downgraded_alert = self.service.process_auto_downgrades()
+            downgraded_alert = await self.service.process_auto_downgrades()
 
             # Verify alert downgraded to WATCH
             retrieved_alert = self.service.get_alert(alert.id)
@@ -421,7 +421,7 @@ class TestRapidResponseE2E:
             # Claim coordinator first
             self.service.claim_coordinator(alert.id, "user-alice")
 
-            resolved_alert = self.service.resolve_alert(
+            resolved_alert = await self.service.resolve_alert(
                 alert_id=alert.id,
                 coordinator_id="user-alice",
                 resolution_notes="Resolved peacefully"

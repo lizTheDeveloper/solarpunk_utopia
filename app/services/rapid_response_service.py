@@ -165,7 +165,7 @@ class RapidResponseService:
         alert.claim_coordinator(steward_id)
         return self.repo.update_alert(alert)
 
-    def resolve_alert(
+    async def resolve_alert(
         self,
         alert_id: str,
         coordinator_id: str,
@@ -181,8 +181,8 @@ class RapidResponseService:
 
         alert.mark_resolved(resolution_notes)
 
-        # Broadcast "All Clear" update
-        self.add_update(
+        # Broadcast "All Clear" update (propagated via DTN bundle)
+        await self.add_update(
             alert_id=alert_id,
             posted_by=coordinator_id,
             update_type="status_change",
@@ -248,7 +248,7 @@ class RapidResponseService:
 
     # ===== Alert Updates =====
 
-    def add_update(
+    async def add_update(
         self,
         alert_id: str,
         posted_by: str,
@@ -256,7 +256,7 @@ class RapidResponseService:
         message: str,
         new_alert_level: Optional[AlertLevel] = None
     ) -> AlertUpdate:
-        """Add a status update to an alert."""
+        """Add a status update to an alert and propagate it via DTN."""
         update = AlertUpdate(
             id=f"update-{uuid.uuid4()}",
             alert_id=alert_id,
@@ -267,7 +267,34 @@ class RapidResponseService:
             posted_at=datetime.now(UTC)
         )
 
-        # Save update
+        # Propagate update via DTN: create a real signed,
+        # content-addressed bundle (escalations to CRITICAL are emergency-priority)
+        payload = {
+            "update_id": update.id,
+            "alert_id": alert_id,
+            "update_type": update_type,
+            "message": message,
+            "new_alert_level": new_alert_level.value if new_alert_level else None,
+            "posted_at": update.posted_at.isoformat(),
+        }
+        priority = (
+            Priority.EMERGENCY
+            if new_alert_level == AlertLevel.CRITICAL
+            else Priority.PERISHABLE
+        )
+        bundle_create = BundleCreate(
+            payload=payload,
+            payloadType="rapid:AlertUpdate",
+            priority=priority,
+            audience=Audience.TRUSTED,
+            topic=Topic.COORDINATION,
+            tags=["rapid-response", "update", update_type],
+            hopLimit=30,
+        )
+        bundle = await self.bundle_service.create_bundle(bundle_create)
+        update.bundle_id = bundle.bundleId
+
+        # Save update (with the real bundle id persisted)
         update = self.repo.add_update(update)
 
         # If escalation/de-escalation, update alert level
@@ -278,10 +305,6 @@ class RapidResponseService:
                 alert.updated_at = datetime.now(UTC)
                 self.repo.update_alert(alert)
 
-        # Propagate update via DTN
-        # TODO: Create bundle for update
-        update.bundle_id = f"bundle-update-{update.id}"
-
         return update
 
     def get_alert_timeline(self, alert_id: str) -> List[AlertUpdate]:
@@ -290,7 +313,7 @@ class RapidResponseService:
 
     # ===== Media Documentation =====
 
-    def add_media(
+    async def add_media(
         self,
         alert_id: str,
         captured_by: str,
@@ -299,7 +322,11 @@ class RapidResponseService:
         file_size_bytes: int,
         encrypted_metadata: Optional[str] = None
     ) -> AlertMedia:
-        """Add encrypted media documentation to an alert."""
+        """Add encrypted media documentation to an alert.
+
+        The encrypted media is stored in a real DTN bundle (distributed
+        storage) so it is not kept only in the local SQLite repo.
+        """
         # Get alert to set purge_at
         alert = self.repo.get_alert(alert_id)
         if not alert:
@@ -323,8 +350,29 @@ class RapidResponseService:
             captured_at=datetime.now(UTC)
         )
 
-        # TODO: Store in distributed storage (DTN bundles)
-        media.storage_bundle_id = f"bundle-media-{media.id}"
+        # Store encrypted media in distributed storage: create a real
+        # signed, content-addressed DTN bundle carrying the encrypted data
+        payload = {
+            "media_id": media.id,
+            "alert_id": alert_id,
+            "media_type": media_type,
+            "captured_by": captured_by,
+            "encrypted_data": encrypted_data,
+            "encrypted_metadata": encrypted_metadata,
+            "file_size_bytes": file_size_bytes,
+            "purge_at": purge_at.isoformat(),
+        }
+        bundle_create = BundleCreate(
+            payload=payload,
+            payloadType="rapid:Media",
+            priority=Priority.PERISHABLE,
+            audience=Audience.TRUSTED,
+            topic=Topic.COORDINATION,
+            tags=["rapid-response", "media", media_type],
+            hopLimit=30,
+        )
+        bundle = await self.bundle_service.create_bundle(bundle_create)
+        media.storage_bundle_id = bundle.bundleId
 
         return self.repo.add_media(media)
 
@@ -374,7 +422,7 @@ class RapidResponseService:
         """
         return self.repo.purge_old_alerts()
 
-    def process_auto_downgrades(self) -> List[RapidAlert]:
+    async def process_auto_downgrades(self) -> List[RapidAlert]:
         """Downgrade unconfirmed CRITICAL alerts to WATCH.
 
         Should be run by background worker every minute.
@@ -388,8 +436,8 @@ class RapidResponseService:
             alert.auto_downgrade_at = None
             alert.updated_at = datetime.now(UTC)
 
-            # Add system update
-            self.add_update(
+            # Add system update (propagated via DTN bundle)
+            await self.add_update(
                 alert_id=alert.id,
                 posted_by="system",
                 update_type="de_escalation",

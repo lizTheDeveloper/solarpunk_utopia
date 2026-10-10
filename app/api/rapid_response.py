@@ -304,7 +304,7 @@ async def resolve_alert(
 ):
     """Resolve an alert (coordinator only)."""
     try:
-        alert = service.resolve_alert(
+        alert = await service.resolve_alert(
             alert_id=request.alert_id,
             coordinator_id=user_id,
             resolution_notes=request.resolution_notes
@@ -387,7 +387,7 @@ async def post_update(
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Post a status update (usually coordinator)."""
-    update = service.add_update(
+    update = await service.add_update(
         alert_id=request.alert_id,
         posted_by=user_id,
         update_type=request.update_type,
@@ -437,7 +437,7 @@ async def upload_media(
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Upload encrypted media documentation."""
-    media = service.add_media(
+    media = await service.add_media(
         alert_id=request.alert_id,
         captured_by=user_id,
         media_type=request.media_type,
@@ -570,7 +570,7 @@ async def process_auto_downgrades(
 
     Requires X-Admin-Key header matching ADMIN_API_KEY environment variable.
     """
-    downgraded = service.process_auto_downgrades()
+    downgraded = await service.process_auto_downgrades()
 
     return {
         "success": True,

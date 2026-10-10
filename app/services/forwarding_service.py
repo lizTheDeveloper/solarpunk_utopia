@@ -29,6 +29,12 @@ class ForwardingService:
         """
         Get bundles ready for forwarding, ordered by priority.
 
+        Before reading the pending queue, locally-created bundles in the
+        outbox are transitioned to pending so they are actually eligible
+        for forwarding. Without this, created bundles (alerts, updates,
+        media, API-created) would sit in the outbox forever and the sync
+        worker (GET /sync/pull) would never return them.
+
         Priority order:
         1. emergency (never defer)
         2. perishable AND time-sensitive
@@ -40,6 +46,9 @@ class ForwardingService:
             List of bundles ready to forward
         """
         bundles = []
+
+        # Transition outbox -> pending so new bundles are forwardable
+        await self._drain_outbox_to_pending()
 
         # Emergency bundles (highest priority)
         emergency = await QueueManager.dequeue(
@@ -193,6 +202,46 @@ class ForwardingService:
             QueueName.OUTBOX,
             QueueName.PENDING
         )
+
+    async def _drain_outbox_to_pending(self) -> int:
+        """
+        Move all bundles from the outbox queue to the pending queue.
+
+        The outbox holds locally-created bundles; the pending queue holds
+        bundles eligible for opportunistic forwarding. Nothing else in the
+        system performs this transition, so without it created bundles are
+        never forwarded. Idempotent: a no-op when the outbox is empty.
+
+        Returns:
+            Number of bundles moved.
+        """
+        moved = 0
+        # Loop until the outbox is empty (new bundles can only enter the
+        # outbox via create_bundle, so this terminates).
+        while True:
+            outbox_bundles = await QueueManager.list_queue(
+                QueueName.OUTBOX, limit=500
+            )
+            if not outbox_bundles:
+                break
+            moved_this_pass = 0
+            for bundle in outbox_bundles:
+                if await QueueManager.move(
+                    bundle.bundleId,
+                    QueueName.OUTBOX,
+                    QueueName.PENDING
+                ):
+                    moved_this_pass += 1
+                else:
+                    logger.error(f"Could not move bundle {bundle.bundleId} from outbox to pending")
+            moved += moved_this_pass
+            if moved_this_pass == 0:
+                # Every remaining bundle failed to move: stop rather than spin
+                # forever; they are retried on the next sync.
+                break
+        if moved:
+            logger.info(f"Drained {moved} bundle(s) from outbox to pending")
+        return moved
 
     async def mark_delivered(self, bundle_id: str) -> bool:
         """
