@@ -16,7 +16,6 @@ import base64
 import sqlite3
 
 from ..database import get_db
-from .cells import get_current_user
 from app.auth.middleware import require_auth
 from app.auth.models import User
 from ..crypto import (
@@ -243,7 +242,7 @@ async def get_message_keys(user: User = Depends(require_auth)):
 @router.post("/", response_model=Message)
 async def send_message(
     request: SendMessageRequest,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Send an encrypted message to a recipient.
@@ -252,7 +251,7 @@ async def send_message(
     """
     # GAP-107: Check if either user has blocked the other
     block_repo = get_block_repo()
-    if block_repo.is_blocked(user_id, request.recipient_id):
+    if block_repo.is_blocked(user.id, request.recipient_id):
         # Silently fail - don't reveal that block exists
         raise HTTPException(status_code=404, detail="Recipient not found")
 
@@ -273,7 +272,7 @@ async def send_message(
     # Get sender's private key
     cursor = await db.execute(
         "SELECT private_key FROM user_keys WHERE user_id = ?",
-        (user_id,)
+        (user.id,)
     )
     sender_key_row = await cursor.fetchone()
 
@@ -312,7 +311,7 @@ async def send_message(
     if not thread_id:
         # Create new thread for direct message
         thread_id = str(uuid.uuid4())
-        participants = json.dumps([user_id, request.recipient_id])
+        participants = json.dumps([user.id, request.recipient_id])
 
         await db.execute("""
             INSERT INTO message_threads (
@@ -332,7 +331,7 @@ async def send_message(
             delivery_status
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
     """, (
-        message_id, user_id, request.recipient_id, thread_id,
+        message_id, user.id, request.recipient_id, thread_id,
         request.message_type, encrypted_content, ephemeral_key,
         timestamp, expires_at
     ))
@@ -355,7 +354,7 @@ async def send_message(
         payload={
             "type": "encrypted_message",
             "message_id": message_id,
-            "sender_id": user_id,
+            "sender_id": user.id,
             "recipient_id": request.recipient_id,
             "encrypted_content": encrypted_content,
             "ephemeral_key": ephemeral_key,
@@ -390,7 +389,7 @@ async def send_message(
 
     return Message(
         id=message_id,
-        sender_id=user_id,
+        sender_id=user.id,
         recipient_id=request.recipient_id,
         thread_id=thread_id,
         message_type=request.message_type,
@@ -404,7 +403,7 @@ async def send_message(
 
 @router.get("/inbox", response_model=List[Message])
 async def get_inbox(
-    user_id: str = Depends(get_current_user),
+    user: User = Depends(require_auth),
     limit: int = 100
 ):
     """Get messages for the current user"""
@@ -418,16 +417,16 @@ async def get_inbox(
         WHERE recipient_id = ? AND is_deleted = 0
         ORDER BY timestamp DESC
         LIMIT ?
-    """, (user_id, limit))
+    """, (user.id, limit))
 
     rows = await cursor.fetchall()
 
     messages = []
     for row in rows:
         decrypted_content = None
-        if row[2] == user_id:
+        if row[2] == user.id:
             decrypted_content = await _decrypt_for_participant(
-                db, row[1], row[2], row[5], user_id, message_id=row[0]
+                db, row[1], row[2], row[5], user.id, message_id=row[0]
             )
         messages.append(Message(
             id=row[0],
@@ -450,7 +449,7 @@ async def get_inbox(
 
 @router.get("/threads", response_model=List[MessageThread])
 async def get_threads(
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """Get all message threads for the current user"""
     db = await get_db()
@@ -461,7 +460,7 @@ async def get_threads(
         FROM message_threads
         WHERE participants LIKE ?
         ORDER BY last_message_at DESC
-    """, (f'%"{user_id}"%',))
+    """, (f'%"{user.id}"%',))
 
     rows = await cursor.fetchall()
 
@@ -485,7 +484,7 @@ async def get_threads(
 @router.get("/threads/{thread_id}/messages", response_model=List[Message])
 async def get_thread_messages(
     thread_id: str,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """Get all messages in a thread"""
     db = await get_db()
@@ -501,7 +500,7 @@ async def get_thread_messages(
         raise HTTPException(status_code=404, detail="Thread not found")
 
     participants = json.loads(thread_row[0])
-    if user_id not in participants:
+    if user.id not in participants:
         raise HTTPException(status_code=403, detail="Not a participant in this thread")
 
     # Get messages
@@ -519,9 +518,9 @@ async def get_thread_messages(
     messages = []
     for row in rows:
         decrypted_content = None
-        if user_id in (row[1], row[2]):
+        if user.id in (row[1], row[2]):
             decrypted_content = await _decrypt_for_participant(
-                db, row[1], row[2], row[5], user_id, message_id=row[0]
+                db, row[1], row[2], row[5], user.id, message_id=row[0]
             )
         messages.append(Message(
             id=row[0],
@@ -544,7 +543,7 @@ async def get_thread_messages(
         UPDATE messages
         SET read_at = datetime('now'), delivery_status = 'read'
         WHERE thread_id = ? AND recipient_id = ? AND read_at IS NULL
-    """, (thread_id, user_id))
+    """, (thread_id, user.id))
 
     # Reset unread count
     await db.execute("""
@@ -559,7 +558,7 @@ async def get_thread_messages(
 @router.post("/messages/{message_id}/mark-delivered")
 async def mark_message_delivered(
     message_id: str,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """Mark a message as delivered (called when message bundle arrives)"""
     db = await get_db()
@@ -574,7 +573,7 @@ async def mark_message_delivered(
     if not msg_row:
         raise HTTPException(status_code=404, detail="Message not found")
 
-    if msg_row[0] != user_id:
+    if msg_row[0] != user.id:
         raise HTTPException(status_code=403, detail="Not the recipient")
 
     # Update message status
@@ -592,7 +591,7 @@ async def mark_message_delivered(
         INSERT INTO message_receipts (
             id, message_id, recipient_id, receipt_type, timestamp
         ) VALUES (?, ?, ?, 'delivered', ?)
-    """, (receipt_id, message_id, user_id, timestamp))
+    """, (receipt_id, message_id, user.id, timestamp))
 
     await db.commit()
 
@@ -603,7 +602,7 @@ async def mark_message_delivered(
 async def send_cell_broadcast(
     cell_id: str,
     content: str,
-    user_id: str = Depends(get_current_user)
+    user: User = Depends(require_auth)
 ):
     """
     Send a broadcast message to all cell members.
@@ -616,7 +615,7 @@ async def send_cell_broadcast(
     cursor = await db.execute("""
         SELECT role FROM cell_memberships
         WHERE cell_id = ? AND user_id = ? AND is_active = 1
-    """, (cell_id, user_id))
+    """, (cell_id, user.id))
 
     membership = await cursor.fetchone()
 
@@ -629,7 +628,7 @@ async def send_cell_broadcast(
     # Get sender's private key for encryption
     cursor = await db.execute(
         "SELECT private_key FROM user_keys WHERE user_id = ?",
-        (user_id,)
+        (user.id,)
     )
     sender_key_row = await cursor.fetchone()
 
@@ -643,7 +642,7 @@ async def send_cell_broadcast(
     cursor = await db.execute("""
         SELECT user_id FROM cell_memberships
         WHERE cell_id = ? AND is_active = 1 AND user_id != ?
-    """, (cell_id, user_id))
+    """, (cell_id, user.id))
 
     members = [row[0] for row in await cursor.fetchall()]
 
@@ -679,7 +678,7 @@ async def send_cell_broadcast(
                 encrypted_content, ephemeral_key, timestamp,
                 delivery_status
             ) VALUES (?, ?, ?, 'broadcast', ?, 'nacl_box', ?, 'pending')
-        """, (message_id, user_id, member_id, encrypted_content, timestamp))
+        """, (message_id, user.id, member_id, encrypted_content, timestamp))
 
         message_ids.append(message_id)
 
