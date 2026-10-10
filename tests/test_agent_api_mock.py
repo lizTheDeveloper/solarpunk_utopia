@@ -15,6 +15,7 @@ not bare names.
 import asyncio
 import sys
 from fastapi.testclient import TestClient
+from tests.conftest import register_user
 from app.main import app
 from app.agents import Proposal, ProposalType, approval_tracker
 
@@ -28,7 +29,7 @@ def _csrf_headers(client: TestClient) -> dict:
 
 
 def _member_headers(client: TestClient, name: str = "agent-api-member") -> dict:
-    token = client.post("/auth/register", json={"name": name}).json()["token"]
+    token = register_user(client, name)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -127,7 +128,7 @@ def test_list_proposals():
     assert client.get("/agents/proposals").status_code == 401
 
     # ...and an authenticated user sees the proposals that involve them
-    token = client.post("/auth/register", json={"name": "proposal-viewer"}).json()["token"]
+    token = register_user(client, "proposal-viewer")
     response = client.get("/agents/proposals", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
@@ -163,7 +164,7 @@ def test_approve_proposal():
     client = TestClient(app)
 
     # GAP-42: approval requires an authenticated user
-    register_response = client.post("/auth/register", json={"name": "mock-test-approver"})
+    register_response = client.post("/auth/register", json={"name": f"mock-test-approver-{__import__('uuid').uuid4().hex[:8]}", "password": "correct horse battery staple"})
     assert register_response.status_code == 200, f"Expected 200, got {register_response.status_code}"
     session_token = register_response.json()["token"]
     approver_id = register_response.json()["user"]["id"]

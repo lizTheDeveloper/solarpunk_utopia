@@ -1,6 +1,6 @@
 """Auth data models"""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 from typing import Optional
 
@@ -23,6 +23,7 @@ class User(BaseModel):
 class UserCreate(BaseModel):
     """User creation request"""
     name: str
+    password: str = Field(repr=False)
     email: Optional[str] = None
 
 
@@ -36,8 +37,15 @@ class Session(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    """Login request (name-based for local mode)"""
+    """Login request"""
     name: str
+    password: str = Field(repr=False)
+
+
+class SetPasswordRequest(BaseModel):
+    """Set or change the caller's password (current_password required once one exists)."""
+    new_password: str = Field(repr=False)
+    current_password: Optional[str] = Field(default=None, repr=False)
 
 
 class LoginResponse(BaseModel):
