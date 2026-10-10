@@ -301,14 +301,29 @@ class WebOfTrustService:
                     "voucher_trust": voucher_trust.computed_trust,
                 }
 
-        # GAP-104: Check cooling period (24 hours known)
-        # For now, we approximate "first interaction" as the earlier of:
-        # 1. First message exchanged with this user (TODO: implement message interaction tracking)
-        # 2. For simplicity in this implementation, we'll require a separate "interaction" timestamp
-        #    This would be tracked in a separate table in production
-        # Since we don't have interaction tracking yet, we'll skip this check for now
-        # but leave the framework in place
-        # TODO: Implement interaction tracking table and check here
+        # GAP-104: Cooling period — must know the person for MIN_KNOWN_HOURS
+        # before vouching. "Known" means a recorded interaction between the
+        # two users (user_interactions table), e.g. an exchanged message.
+        first_interaction = self.vouch_repo.get_first_interaction(voucher_id, vouchee_id)
+
+        if first_interaction is None:
+            return {
+                "can_vouch": False,
+                "reason": f"Must know the person for at least {MIN_KNOWN_HOURS} hours before vouching (no recorded interaction)",
+                "voucher_trust": voucher_trust.computed_trust,
+            }
+
+        hours_known = (datetime.now(UTC) - first_interaction).total_seconds() / 3600
+        if hours_known < MIN_KNOWN_HOURS:
+            hours_remaining = MIN_KNOWN_HOURS - hours_known
+            return {
+                "can_vouch": False,
+                "reason": (
+                    f"Must know the person for at least {MIN_KNOWN_HOURS} hours before vouching "
+                    f"(known for {hours_known:.1f}h, {hours_remaining:.1f}h remaining)"
+                ),
+                "voucher_trust": voucher_trust.computed_trust,
+            }
 
         return {
             "can_vouch": True,

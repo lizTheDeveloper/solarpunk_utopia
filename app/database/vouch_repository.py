@@ -76,6 +76,17 @@ class VouchRepository:
             )
         """)
 
+        # GAP-104: First-interaction tracking for the vouch cooling period
+        # (stores the earliest known interaction per unordered user pair)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_interactions (
+                user_a TEXT NOT NULL,
+                user_b TEXT NOT NULL,
+                first_interacted_at TEXT NOT NULL,
+                PRIMARY KEY (user_a, user_b)
+            )
+        """)
+
         # Indexes for performance
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_vouches_vouchee ON vouches(vouchee_id)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_vouches_voucher ON vouches(voucher_id)")
@@ -199,6 +210,63 @@ class VouchRepository:
         self._close_conn(conn)
 
         return [self._row_to_vouch(row) for row in rows]
+
+    def record_interaction(self, user_a: str, user_b: str, at: Optional[datetime] = None) -> datetime:
+        """Record an interaction between two users (GAP-104).
+
+        Keeps the earliest interaction timestamp per unordered user pair.
+        Call this whenever two users have a real interaction (e.g. exchange
+        a message) so the vouch cooling period can be enforced.
+
+        Args:
+            user_a: First user ID
+            user_b: Second user ID
+            at: When the interaction happened (defaults to now, UTC)
+
+        Returns:
+            The earliest recorded interaction timestamp for this pair
+        """
+        a, b = sorted([user_a, user_b])
+        ts = (at or datetime.now(UTC)).isoformat()
+
+        conn = self._get_conn()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            INSERT INTO user_interactions (user_a, user_b, first_interacted_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_a, user_b) DO UPDATE SET
+                first_interacted_at = MIN(first_interacted_at, excluded.first_interacted_at)
+        """, (a, b, ts))
+        conn.commit()
+        self._close_conn(conn)
+
+        return self.get_first_interaction(user_a, user_b)
+
+    def get_first_interaction(self, user_a: str, user_b: str) -> Optional[datetime]:
+        """Get the earliest recorded interaction time between two users.
+
+        Returns:
+            The first interaction timestamp, or None if the users have no
+            recorded interaction.
+        """
+        a, b = sorted([user_a, user_b])
+
+        conn = self._get_conn()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT first_interacted_at FROM user_interactions
+            WHERE user_a = ? AND user_b = ?
+        """, (a, b))
+
+        row = cursor.fetchone()
+        self._close_conn(conn)
+
+        if not row:
+            return None
+
+        return datetime.fromisoformat(row[0])
 
     def revoke_vouch(self, vouch_id: str, reason: str) -> bool:
         """Revoke a vouch."""

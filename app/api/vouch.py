@@ -12,7 +12,8 @@ from app.models.vouch import (
 )
 from app.database.vouch_repository import VouchRepository
 from app.services.web_of_trust_service import WebOfTrustService
-from app.auth.middleware import get_current_user
+from app.auth.middleware import require_auth
+from app.auth.models import User
 
 
 router = APIRouter(prefix="/vouch", tags=["web-of-trust"])
@@ -33,7 +34,7 @@ def get_trust_service(repo: VouchRepository = Depends(get_vouch_repo)):
 @router.post("/", response_model=Vouch, summary="Create a vouch for another user")
 async def create_vouch(
     request: VouchRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
     repo: VouchRepository = Depends(get_vouch_repo),
 ):
@@ -71,7 +72,7 @@ async def create_vouch(
 @router.get("/status/{user_id}", response_model=TrustScore, summary="Get trust score for a user")
 async def get_trust_status(
     user_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
     """
@@ -89,7 +90,7 @@ async def get_trust_status(
 
 @router.get("/status", response_model=TrustScore, summary="Get your own trust score")
 async def get_my_trust_status(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
     """
@@ -101,7 +102,7 @@ async def get_my_trust_status(
 
 @router.get("/received", response_model=List[Vouch], summary="Get vouches you've received")
 async def get_received_vouches(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: VouchRepository = Depends(get_vouch_repo),
     include_revoked: bool = False,
 ):
@@ -114,7 +115,7 @@ async def get_received_vouches(
 
 @router.get("/given", response_model=List[Vouch], summary="Get vouches you've given")
 async def get_given_vouches(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: VouchRepository = Depends(get_vouch_repo),
 ):
     """
@@ -127,7 +128,7 @@ async def get_given_vouches(
 @router.post("/revoke", summary="Revoke a vouch")
 async def revoke_vouch(
     request: RevocationRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
     repo: VouchRepository = Depends(get_vouch_repo),
 ):
@@ -209,7 +210,7 @@ async def revoke_vouch(
 @router.get("/eligibility/{vouchee_id}", summary="Check if you can vouch for someone")
 async def check_vouch_eligibility(
     vouchee_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
     """
@@ -245,7 +246,7 @@ async def get_trust_thresholds():
 async def add_genesis_node(
     user_id: str,
     notes: str = "",
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: VouchRepository = Depends(get_vouch_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):

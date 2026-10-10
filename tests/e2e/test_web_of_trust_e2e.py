@@ -17,7 +17,7 @@ AND Bob's access to high-trust resources restricted
 import pytest
 import os
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, UTC
 
 from app.database.vouch_repository import VouchRepository
 from app.services.web_of_trust_service import WebOfTrustService
@@ -113,6 +113,8 @@ class TestWebOfTrustE2E:
         assert abs(alice_trust.computed_trust - 0.8) < 0.01
 
         # Action: Alice vouches for Bob
+        # GAP-104: alice has known bob for more than 24h
+        self.vouch_repo.record_interaction("alice", "bob", at=datetime.now(UTC) - timedelta(hours=25))
         eligibility = self.trust_service.get_vouch_eligibility("alice", "bob")
         assert eligibility["can_vouch"] is True
 
@@ -293,6 +295,8 @@ class TestWebOfTrustE2E:
         # Action: Alice vouches for MAX_VOUCHES_PER_MONTH users
         for i in range(MAX_VOUCHES_PER_MONTH):
             user_id = f"user-{i}"
+            # GAP-104: alice has known each user for more than 24h
+            self.vouch_repo.record_interaction("alice", user_id, at=datetime.now(UTC) - timedelta(hours=25))
             eligibility = self.trust_service.get_vouch_eligibility("alice", user_id)
             assert eligibility["can_vouch"] is True
             self.vouch_repo.create_vouch("alice", user_id, f"vouch_{i}")
