@@ -5,6 +5,8 @@ bcrypt with a per-hash salt. A dummy hash is checked for unknown accounts so
 login takes the same time whether or not the name exists (T4).
 """
 
+import unicodedata
+
 import bcrypt
 
 BCRYPT_ROUNDS = 12
@@ -42,8 +44,18 @@ def hash_password(password: str) -> str:
 
 
 def normalize_name(name: str) -> str:
-    """Names are compared trimmed and case-insensitively, so 'Alice ' cannot pose as 'alice'."""
-    return " ".join(name.split())
+    """Display form: Unicode NFC, whitespace collapsed and trimmed."""
+    return " ".join(unicodedata.normalize("NFC", name).split())
+
+
+def name_key(name: str) -> str:
+    """The ONE comparison key for account names (uniqueness and login).
+
+    NFKC folds compatibility look-alikes (fullwidth letters, ligatures),
+    casefold handles non-ASCII case, and all Unicode whitespace collapses.
+    SQL never re-derives this: it only compares stored keys.
+    """
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
 
 
 def verify_password(stored_hash: str | None, password: str) -> bool:
