@@ -482,8 +482,18 @@ async def run_agent_manually(agent_name: str, _caller: User = Depends(require_st
     if not agent_class:
         raise HTTPException(status_code=404, detail=f"Agent {agent_name} not found")
 
+    # Load persisted settings; a disabled agent must not run.
+    from app.database.agent_settings_repository import AgentSettingsRepository
+
+    settings_repo = AgentSettingsRepository()
+    saved = await settings_repo.get_settings(agent_name)
+    if saved is not None and not saved.get("enabled", True):
+        raise HTTPException(status_code=409, detail=f"Agent {agent_name} is disabled")
+
+    config = AgentConfig(**saved) if saved else None
+
     # Create and run agent
-    agent = agent_class()
+    agent = agent_class(config=config)
     proposals = await agent.run()
 
     # Store proposals
@@ -538,8 +548,18 @@ async def run_agent(agent_name: str, context: Optional[Dict] = None, _caller: Us
     if not agent_class:
         raise HTTPException(status_code=404, detail=f"Agent {agent_name} not found")
 
+    # Load persisted settings; a disabled agent must not run.
+    from app.database.agent_settings_repository import AgentSettingsRepository
+
+    settings_repo = AgentSettingsRepository()
+    saved = await settings_repo.get_settings(agent_name)
+    if saved is not None and not saved.get("enabled", True):
+        raise HTTPException(status_code=409, detail=f"Agent {agent_name} is disabled")
+
+    config = AgentConfig(**saved) if saved else None
+
     # Create agent (context data can be passed to agent constructor if needed)
-    agent = agent_class()
+    agent = agent_class(config=config)
 
     # Run agent analysis
     proposals = await agent.run()
