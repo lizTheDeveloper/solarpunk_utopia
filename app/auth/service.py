@@ -204,7 +204,12 @@ class AuthService:
         return True
 
     MAX_PIN_ATTEMPTS = 5
-    PIN_LOCKOUT = timedelta(minutes=15)
+    PIN_LOCKOUT = timedelta(minutes=15)          # first lockout
+    PIN_LOCKOUT_MAX = timedelta(hours=24)        # cap for escalating lockouts
+
+    def _lockout_duration(self, lockouts: int) -> timedelta:
+        """15m, 30m, 1h, 2h ... capped at 24h. lockouts counts this one (>= 1)."""
+        return min(self.PIN_LOCKOUT * (2 ** (lockouts - 1)), self.PIN_LOCKOUT_MAX)
 
     async def verify_pin(self, user_id: str, pin: str) -> Optional[bool]:
         """Check a PIN against the user's stored hash.
@@ -215,8 +220,10 @@ class AuthService:
         single conditional UPDATE, so parallel requests cannot all slip in
         under the limit (no check-then-act race). When the last slot is used
         and the PIN is wrong, every session for the user is revoked and the
-        PIN is locked for PIN_LOCKOUT. The lock expires on its own, so it
-        cannot be used to lock someone out permanently.
+        PIN is locked. Consecutive lockouts escalate (15m, 30m, 1h ... 24h
+        cap) until a correct PIN, so 5 guesses per window cannot work through
+        a short PIN; the lock still always expires, so it cannot be used to
+        lock someone out permanently.
         """
         db = await get_db()
         now = datetime.now(timezone.utc)
@@ -252,16 +259,23 @@ class AuthService:
 
         if verify_stored_pin(pin_hash, pin):
             await db.execute(
-                "UPDATE users SET pin_failed_attempts = 0 WHERE id = ? AND pin_locked_until IS NULL",
+                "UPDATE users SET pin_failed_attempts = 0, pin_lockouts = 0 "
+                "WHERE id = ? AND pin_locked_until IS NULL",
                 (user_id,),
             )
             await db.commit()
             return True
 
         if reserved[0] >= self.MAX_PIN_ATTEMPTS:
+            cursor = await db.execute(
+                "UPDATE users SET pin_lockouts = pin_lockouts + 1 WHERE id = ? "
+                "RETURNING pin_lockouts",
+                (user_id,),
+            )
+            lockouts = (await cursor.fetchone())[0]
             await db.execute(
                 "UPDATE users SET pin_locked_until = ? WHERE id = ?",
-                ((now + self.PIN_LOCKOUT).isoformat(), user_id),
+                ((now + self._lockout_duration(lockouts)).isoformat(), user_id),
             )
             await db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             await db.commit()
@@ -271,7 +285,8 @@ class AuthService:
         """Called after a full (password) login: the person proved who they are again."""
         db = await get_db()
         await db.execute(
-            "UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = ?",
+            "UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL, "
+            "pin_lockouts = 0 WHERE id = ?",
             (user_id,),
         )
         await db.commit()

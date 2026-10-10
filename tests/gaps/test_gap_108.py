@@ -307,3 +307,29 @@ def test_parallel_guesses_are_hard_capped(client):
     finally:
         auth_service_mod.verify_stored_pin = real
     assert len(evaluated) <= 5, f"{len(evaluated)} guesses were evaluated"
+
+
+def test_lockouts_escalate_until_a_correct_pin(client):
+    """5 guesses per fixed window would still crack a 4-digit PIN in weeks; windows must grow."""
+    from freezegun import freeze_time
+    with freeze_time("2026-10-10 00:00:00") as clock:
+        name = "escalate"
+        csrf = _csrf(client)
+        tok = _register(client, name)
+        client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(tok, csrf))
+
+        def fail_five():
+            t = _register(client, name)
+            for _ in range(5):
+                client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(t, csrf))
+
+        def correct_pin_works():
+            t = _register(client, name)
+            return client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(t, csrf)).status_code == 200
+
+        fail_five()                                   # lockout 1: 15 min
+        clock.tick(16 * 60); fail_five()              # lockout 2: 30 min
+        clock.tick(20 * 60); assert not correct_pin_works(), "second lockout must last longer than the first"
+        clock.tick(11 * 60); assert correct_pin_works()
+        fail_five()                                   # escalation was reset by the correct PIN: back to 15 min
+        clock.tick(16 * 60); assert correct_pin_works()
