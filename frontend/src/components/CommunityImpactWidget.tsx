@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api/interceptors';
 
 interface CommunityMetrics {
   total_value: number;
@@ -41,7 +42,7 @@ export const CommunityImpactWidget: React.FC<CommunityImpactWidgetProps> = ({
     setError(null);
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `/leakage-metrics/community/${communityId}?period_type=${periodType}`
       );
 

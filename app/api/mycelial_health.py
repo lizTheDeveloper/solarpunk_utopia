@@ -3,11 +3,13 @@ Mycelial Health Monitor API
 
 Endpoints for hardware health monitoring and reporting.
 """
+from app.auth.models import User
+from app.auth.middleware import require_auth
 
 import logging
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
 from ..services.mycelial_health_monitor_service import MycelialHealthMonitorService
@@ -71,7 +73,7 @@ class PowerOutageAlert(BaseModel):
 
 
 @router.get("/report", response_model=HealthReportResponse)
-async def get_health_report():
+async def get_health_report(_caller: User = Depends(require_auth)):
     """
     Get comprehensive health report for this node.
 
@@ -87,7 +89,7 @@ async def get_health_report():
 
 
 @router.get("/battery", response_model=BatteryHealthResponse)
-async def get_battery_health():
+async def get_battery_health(_caller: User = Depends(require_auth)):
     """
     Get battery health metrics.
 
@@ -102,7 +104,7 @@ async def get_battery_health():
 
 
 @router.get("/storage", response_model=StorageHealthResponse)
-async def get_storage_health():
+async def get_storage_health(_caller: User = Depends(require_auth)):
     """
     Get storage health metrics.
 
@@ -117,7 +119,7 @@ async def get_storage_health():
 
 
 @router.get("/temperature")
-async def get_temperature():
+async def get_temperature(_caller: User = Depends(require_auth)):
     """
     Get system temperature metrics.
 
@@ -132,7 +134,7 @@ async def get_temperature():
 
 
 @router.get("/network")
-async def get_network_health():
+async def get_network_health(_caller: User = Depends(require_auth)):
     """
     Get network interface health metrics.
 
@@ -147,7 +149,7 @@ async def get_network_health():
 
 
 @router.post("/detect-outage", response_model=PowerOutageAlert)
-async def detect_power_outage(node_reports: List[dict]):
+async def detect_power_outage(node_reports: List[dict], _caller: User = Depends(require_auth)):
     """
     Detect power outage based on multiple node reports.
 
@@ -168,7 +170,7 @@ async def detect_power_outage(node_reports: List[dict]):
 
 
 @router.get("/recommendations")
-async def get_recommendations():
+async def get_recommendations(_caller: User = Depends(require_auth)):
     """
     Get actionable hardware maintenance recommendations.
 

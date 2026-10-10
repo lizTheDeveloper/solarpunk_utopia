@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.database.db import get_db
-from app.auth.middleware import get_current_user
+from app.auth.models import User
+from app.auth.middleware import get_current_user, require_auth
 
 router = APIRouter(prefix="/api/language-justice", tags=["language-justice"])
 
@@ -69,13 +70,13 @@ class MetricsResponse(BaseModel):
 @router.patch("/preferences", response_model=dict)
 async def update_language_preference(
     request: LanguagePreferenceUpdate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     db=Depends(get_db),
 ):
     """Update user's preferred language"""
     await db.execute(
         "UPDATE users SET preferred_language = ? WHERE id = ?",
-        (request.preferred_language, current_user["id"]),
+        (request.preferred_language, current_user.id),
     )
     await db.commit()
 
@@ -84,13 +85,13 @@ async def update_language_preference(
 
 @router.get("/preferences", response_model=dict)
 async def get_language_preference(
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     db=Depends(get_db),
 ):
     """Get user's preferred language"""
     cursor = await db.execute(
         "SELECT preferred_language, rtl_enabled FROM users WHERE id = ?",
-        (current_user["id"],),
+        (current_user.id,),
     )
     row = await cursor.fetchone()
 
@@ -131,7 +132,7 @@ async def get_supported_languages(db=Depends(get_db)):
 @router.post("/suggest", response_model=dict)
 async def suggest_translation(
     request: TranslationSuggestionCreate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     db=Depends(get_db),
 ):
     """Suggest a translation for a string"""
@@ -167,7 +168,7 @@ async def suggest_translation(
             request.language_code,
             request.suggested_text,
             request.suggestion_notes,
-            current_user["id"],
+            current_user.id,
             now,
         ),
     )
@@ -200,7 +201,7 @@ async def get_translations_for_language(
 @router.get("/metrics", response_model=MetricsResponse)
 async def get_language_metrics(
     days_back: int = 30,
-    db=Depends(get_db),
+    db=Depends(get_db), _caller: User = Depends(require_auth)
 ):
     """Get language usage metrics"""
     from datetime import datetime, timedelta

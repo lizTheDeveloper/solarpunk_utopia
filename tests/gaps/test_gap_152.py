@@ -11,6 +11,8 @@ import os
 import sqlite3
 
 import pytest
+from datetime import datetime as _dt
+from app.auth.models import User as _User
 
 import app.services.panic_service as panic_service_module
 from app.services.panic_service import PanicService
@@ -157,7 +159,7 @@ def test_quick_wipe_endpoint_reports_partial_wipe(tmp_path, monkeypatch):
     from app.auth.middleware import get_current_user
     from app.main import app as fastapi_app
 
-    fastapi_app.dependency_overrides[get_current_user] = lambda: "u1"
+    fastapi_app.dependency_overrides[get_current_user] = lambda: _User(id="u1", name="u1", created_at=_dt.now())
     try:
         client = TestClient(fastapi_app)
         token = client.post("/auth/csrf-token")

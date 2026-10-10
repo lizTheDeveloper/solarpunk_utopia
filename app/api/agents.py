@@ -7,6 +7,7 @@ Provides:
 - View proposal details
 - Configure agent settings
 """
+from app.auth.middleware import require_steward
 
 import logging
 from datetime import datetime
@@ -83,16 +84,16 @@ async def list_proposals(
     agent_name: Optional[str] = Query(None, description="Filter by agent name"),
     proposal_type: Optional[ProposalType] = Query(None, description="Filter by proposal type"),
     status: Optional[ProposalStatus] = Query(None, description="Filter by status"),
-    current_user: Optional[User] = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
 ) -> ProposalListResponse:
     """
-    List proposals with optional filters.
+    List the proposals that involve the caller, with optional filters.
 
-    Returns all proposals matching the filter criteria.
-    GAP-42: Now uses authenticated user instead of user_id query parameter.
+    Proposals are built from people's offers and needs (who needs housing,
+    who was matched with whom), so there is no anonymous "public view":
+    callers only see proposals they are part of.
     """
-    # Use current_user.id if authenticated, otherwise None (public view)
-    user_id = current_user.id if current_user else None
+    user_id = current_user.id
 
     filter_obj = ProposalFilter(
         agent_name=agent_name,
@@ -146,7 +147,7 @@ async def get_pending_count(
 
 
 @router.get("/proposals/{proposal_id}")
-async def get_proposal(proposal_id: str) -> Proposal:
+async def get_proposal(proposal_id: str, _caller: User = Depends(require_auth)) -> Proposal:
     """
     Get a specific proposal by ID.
 
@@ -235,7 +236,7 @@ async def reject_proposal(
 
 
 @router.get("/settings")
-async def get_all_agent_settings() -> Dict[str, AgentSettingsResponse]:
+async def get_all_agent_settings(_caller: User = Depends(require_auth)) -> Dict[str, AgentSettingsResponse]:
     """
     Get settings for all agents.
 
@@ -269,7 +270,7 @@ async def get_all_agent_settings() -> Dict[str, AgentSettingsResponse]:
 
 
 @router.get("/settings/{agent_name}")
-async def get_agent_settings(agent_name: str) -> AgentSettingsResponse:
+async def get_agent_settings(agent_name: str, _caller: User = Depends(require_auth)) -> AgentSettingsResponse:
     """
     Get settings for a specific agent.
 
@@ -315,7 +316,7 @@ async def get_agent_settings(agent_name: str) -> AgentSettingsResponse:
 @router.put("/settings/{agent_name}")
 async def update_agent_settings(
     agent_name: str,
-    request: AgentSettingsRequest,
+    request: AgentSettingsRequest, _caller: User = Depends(require_steward)
 ) -> AgentSettingsResponse:
     """
     Update settings for a specific agent.
@@ -362,7 +363,7 @@ async def update_agent_settings(
 
 
 @router.get("/stats")
-async def get_all_agent_stats() -> Dict[str, AgentStatsResponse]:
+async def get_all_agent_stats(_caller: User = Depends(require_auth)) -> Dict[str, AgentStatsResponse]:
     """
     Get statistics for all agents.
 
@@ -409,7 +410,7 @@ async def get_all_agent_stats() -> Dict[str, AgentStatsResponse]:
 
 
 @router.get("/stats/{agent_name}")
-async def get_agent_stats(agent_name: str) -> AgentStatsResponse:
+async def get_agent_stats(agent_name: str, _caller: User = Depends(require_auth)) -> AgentStatsResponse:
     """
     Get statistics for a specific agent.
 
@@ -448,7 +449,7 @@ async def get_agent_stats(agent_name: str) -> AgentStatsResponse:
 
 
 @router.post("/run/{agent_name}")
-async def run_agent_manually(agent_name: str) -> Dict:
+async def run_agent_manually(agent_name: str, _caller: User = Depends(require_steward)) -> Dict:
     """
     Manually trigger an agent run.
 
@@ -488,7 +489,7 @@ async def run_agent_manually(agent_name: str) -> Dict:
 
 
 @router.post("/{agent_name}/run")
-async def run_agent(agent_name: str, context: Optional[Dict] = None) -> Dict:
+async def run_agent(agent_name: str, context: Optional[Dict] = None, _caller: User = Depends(require_steward)) -> Dict:
     """
     Execute an agent and return proposals.
 
@@ -568,7 +569,7 @@ async def run_agent(agent_name: str, context: Optional[Dict] = None) -> Dict:
 async def approve_agent_proposal(
     agent_name: str,
     proposal_id: str,
-    request: ApprovalRequest,
+    request: ApprovalRequest, _caller: User = Depends(require_auth)
 ) -> Proposal:
     """
     Approve a specific agent proposal.
@@ -580,7 +581,7 @@ async def approve_agent_proposal(
 
 
 @router.get("")
-async def list_agents() -> Dict:
+async def list_agents(_caller: User = Depends(require_auth)) -> Dict:
     """
     List all available agents with full metadata.
 

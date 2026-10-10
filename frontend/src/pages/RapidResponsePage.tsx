@@ -18,6 +18,7 @@ import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { Loading } from '../components/Loading';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { authFetch } from '../api/interceptors';
 
 interface Alert {
   id: string;
@@ -117,7 +118,7 @@ const RapidResponsePage: React.FC = () => {
     }
 
     try {
-      const response = await fetch(`/api/rapid-response/alerts/active/${myCell.id}`, {
+      const response = await authFetch(`/api/rapid-response/alerts/active/${myCell.id}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -140,7 +141,7 @@ const RapidResponsePage: React.FC = () => {
     if (!user) return;
 
     try {
-      const response = await fetch(`/api/rapid-response/alerts/${alertId}`, {
+      const response = await authFetch(`/api/rapid-response/alerts/${alertId}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -167,7 +168,7 @@ const RapidResponsePage: React.FC = () => {
     }
 
     try {
-      const response = await fetch('/api/rapid-response/alerts/trigger', {
+      const response = await authFetch('/api/rapid-response/alerts/trigger', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -205,7 +206,7 @@ const RapidResponsePage: React.FC = () => {
     if (!user || !selectedAlert) return;
 
     try {
-      const response = await fetch('/api/rapid-response/responders/respond', {
+      const response = await authFetch('/api/rapid-response/responders/respond', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -239,7 +240,7 @@ const RapidResponsePage: React.FC = () => {
     if (!user) return;
 
     try {
-      const response = await fetch(`/api/rapid-response/alerts/${alertId}/confirm`, {
+      const response = await authFetch(`/api/rapid-response/alerts/${alertId}/confirm`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -265,7 +266,7 @@ const RapidResponsePage: React.FC = () => {
     if (!user) return;
 
     try {
-      const response = await fetch(`/api/rapid-response/alerts/${alertId}/claim-coordinator`, {
+      const response = await authFetch(`/api/rapid-response/alerts/${alertId}/claim-coordinator`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`

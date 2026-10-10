@@ -27,6 +27,7 @@ vi.mock('../contexts/AuthContext', () => ({
 vi.mock('@/api/client', () => ({
   apiClient: {
     get: vi.fn(),
+    interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },
 }));
 
@@ -97,14 +98,11 @@ describe('GAP-154 RapidResponsePage cell derivation', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/rapid-response/alerts/active/cell-abc-123',
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Authorization: 'Bearer test-token',
-          }),
-        })
+      const call = fetchMock.mock.calls.find(
+        (c) => String(c[0]) === '/api/rapid-response/alerts/active/cell-abc-123'
       );
+      expect(call).toBeDefined();
+      expect(new Headers((call![1] as RequestInit).headers).get('Authorization')).toBe('Bearer test-token');
     });
 
     const fetchedUrls = fetchMock.mock.calls.map((c) => String(c[0]));

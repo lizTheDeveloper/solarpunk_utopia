@@ -11,7 +11,8 @@ from datetime import datetime
 
 from app.services.knowledge_osmosis_service import KnowledgeOsmosisService
 from app.models.knowledge_osmosis import ArtifactType
-from app.auth.middleware import get_current_user
+from app.auth.models import User
+from app.auth.middleware import get_current_user, require_auth
 
 router = APIRouter(prefix="/api/knowledge-osmosis", tags=["knowledge-osmosis"])
 
@@ -56,7 +57,7 @@ def get_service() -> KnowledgeOsmosisService:
 @router.post("/circle")
 async def create_circle(
     request: CreateCircleRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: KnowledgeOsmosisService = Depends(get_service)
 ):
     """Create a study circle."""
@@ -64,7 +65,7 @@ async def create_circle(
         name=request.name,
         topic=request.topic,
         description=request.description,
-        created_by=current_user["id"],
+        created_by=current_user.id,
         artifact_commitment=request.artifact_commitment
     )
     return {"circle_id": circle.id}
@@ -73,13 +74,13 @@ async def create_circle(
 @router.post("/artifact")
 async def publish_artifact(
     request: PublishArtifactRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: KnowledgeOsmosisService = Depends(get_service)
 ):
     """Publish a learning artifact to the Common Heap."""
     artifact = service.publish_artifact(
         circle_id=request.circle_id,
-        created_by_user_id=current_user["id"],
+        created_by_user_id=current_user.id,
         title=request.title,
         artifact_type=request.artifact_type,
         content=request.content,
@@ -94,7 +95,7 @@ async def publish_artifact(
 @router.get("/discover/{topic}", response_model=List[ArtifactResponse])
 async def discover_artifacts(
     topic: str,
-    service: KnowledgeOsmosisService = Depends(get_service)
+    service: KnowledgeOsmosisService = Depends(get_service), _caller: User = Depends(require_auth)
 ):
     """Discover artifacts by topic."""
     artifacts = service.discover_artifacts(topic)

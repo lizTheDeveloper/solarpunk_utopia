@@ -12,13 +12,14 @@ import type {
   CreateEventRequest,
   CreateExchangeRequest,
 } from '../types/valueflows';
+import { authFetch } from './interceptors';
 
 // Online API client (existing implementation)
 const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000';
 
 class OnlineAPI {
   private async fetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
-    const response = await fetch(`${API_BASE}${endpoint}`, {
+    const response = await authFetch(`${API_BASE}${endpoint}`, {
       ...options,
       headers: {
         'Content-Type': 'application/json',

@@ -68,7 +68,7 @@ async def login(request: LoginRequest):
 
 
 @router.post("/logout")
-async def logout(user: User = Depends(get_current_user)):
+async def logout(user: User = Depends(require_auth)):
     """Logout current user"""
     if not user:
         raise HTTPException(status_code=401, detail="Not logged in")

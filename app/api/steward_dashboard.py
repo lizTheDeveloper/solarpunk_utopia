@@ -3,6 +3,8 @@ API endpoints for Steward Dashboard
 
 Provides cell leaders with visibility into cell health and pending actions.
 """
+from app.auth.models import User
+from app.auth.middleware import require_user_id
 
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Optional
@@ -61,7 +63,7 @@ class DashboardData(BaseModel):
 @router.get("/dashboard/{cell_id}", response_model=DashboardData)
 async def get_steward_dashboard(
     cell_id: str,
-    user_id: str = Depends(get_current_user)
+    user_id: str = Depends(require_user_id)
 ):
     """
     Get dashboard data for a cell steward.
@@ -292,7 +294,7 @@ async def get_celebrations(db, cell_id: str) -> List[Celebration]:
 
 
 @router.get("/cells/managed", response_model=List[dict])
-async def get_managed_cells(user_id: str = Depends(get_current_user)):
+async def get_managed_cells(user_id: str = Depends(require_user_id)):
     """Get all cells where the user is a steward"""
     db = await get_db()
 

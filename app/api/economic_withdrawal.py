@@ -15,7 +15,7 @@ from app.models.economic_withdrawal import (
     CampaignStatus,
     PledgeStatus,
 )
-from app.auth.middleware import get_current_user, require_steward
+from app.auth.middleware import get_current_user, require_steward, require_user_id
 from app.auth.models import User
 
 router = APIRouter(prefix="/api/economic-withdrawal", tags=["economic-withdrawal"])
@@ -144,7 +144,7 @@ async def create_campaign(
 @router.get("/campaigns/active")
 async def get_active_campaigns(
     cell_id: Optional[str] = None,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Get active campaigns (GATHERING or ACTIVE status)."""
@@ -177,7 +177,7 @@ async def get_active_campaigns(
 @router.get("/campaigns/{campaign_id}")
 async def get_campaign_detail(
     campaign_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Get full details for a campaign."""
@@ -263,7 +263,7 @@ async def complete_campaign(
 @router.post("/pledges/create")
 async def create_pledge(
     request: CreatePledgeRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Pledge to participate in a campaign."""
@@ -297,7 +297,7 @@ async def create_pledge(
 
 @router.get("/pledges/my-pledges")
 async def get_my_pledges(
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Get all of current user's pledges."""
@@ -326,7 +326,7 @@ async def get_my_pledges(
 @router.post("/pledges/mark-avoided")
 async def mark_avoided(
     request: MarkAvoidedRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Mark that you avoided the target corporation.
@@ -354,7 +354,7 @@ async def mark_avoided(
 @router.post("/pledges/mark-alternative-used")
 async def mark_alternative_used(
     request: MarkAlternativeUsedRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Mark that you used a community alternative."""
@@ -413,7 +413,7 @@ async def create_alternative(
 async def get_alternatives_for_type(
     campaign_type: CampaignType,
     cell_id: Optional[str] = None,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Get alternatives for a campaign type."""
@@ -444,7 +444,7 @@ async def get_alternatives_for_type(
 
 @router.get("/exit-progress/my-progress")
 async def get_my_exit_progress(
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Get your personal exit progress (journey away from extractive economy)."""
@@ -505,7 +505,7 @@ async def create_bulk_buy(
 @router.post("/bulk-buy/commit")
 async def commit_to_bulk_buy(
     request: CommitToBulkBuyRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Commit to a bulk buy order."""
@@ -537,7 +537,7 @@ async def commit_to_bulk_buy(
 @router.get("/bulk-buy/{bulk_buy_id}")
 async def get_bulk_buy_detail(
     bulk_buy_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Get details for a bulk buy."""
@@ -577,7 +577,7 @@ async def get_bulk_buy_detail(
 @router.get("/bulk-buy/cell/{cell_id}")
 async def get_bulk_buys_for_cell(
     cell_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: EconomicWithdrawalService = Depends(get_economic_withdrawal_service)
 ):
     """Get all bulk buys for a cell."""

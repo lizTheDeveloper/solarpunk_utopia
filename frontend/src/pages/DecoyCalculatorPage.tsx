@@ -6,6 +6,7 @@
  */
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { authFetch } from '../api/interceptors';
 
 export default function DecoyCalculatorPage() {
   const navigate = useNavigate();
@@ -20,7 +21,7 @@ export default function DecoyCalculatorPage() {
 
   const fetchSecretGesture = async () => {
     try {
-      const res = await fetch('/api/panic/decoy-mode/config');
+      const res = await authFetch('/api/panic/decoy-mode/config');
       if (res.ok) {
         const data = await res.json();
         if (data.secret_gesture) {

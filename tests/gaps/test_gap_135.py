@@ -13,6 +13,8 @@ Acceptance:
 import os
 
 import pytest
+from datetime import datetime as _dt
+from app.auth.models import User as _User
 from fastapi.testclient import TestClient
 
 from app.api.panic import get_panic_service
@@ -88,7 +90,7 @@ async def test_resolve_endpoint_sends_real_all_clear_bundle(dtn_env):
     from app.auth.middleware import get_current_user
     from app.main import app as fastapi_app
 
-    fastapi_app.dependency_overrides[get_current_user] = lambda: "u-api"
+    fastapi_app.dependency_overrides[get_current_user] = lambda: _User(id="u-api", name="u-api", created_at=_dt.now())
     try:
         client = TestClient(fastapi_app)
         headers = _csrf_headers(client)
@@ -122,7 +124,7 @@ async def test_resolve_endpoint_does_not_claim_all_clear_when_unavailable(dtn_en
     from app.main import app as fastapi_app
 
     unwired = PanicService(db_path=str(dtn_env / "unwired.db"))
-    fastapi_app.dependency_overrides[get_current_user] = lambda: "u-api2"
+    fastapi_app.dependency_overrides[get_current_user] = lambda: _User(id="u-api2", name="u-api2", created_at=_dt.now())
     fastapi_app.dependency_overrides[panic_api.get_panic_service] = lambda: unwired
     try:
         client = TestClient(fastapi_app)

@@ -15,7 +15,8 @@ from datetime import datetime
 from app.services.panic_service import PanicService
 from app.services.bundle_service import BundleService
 from app.services.crypto_service import CryptoService
-from app.auth.middleware import get_current_user
+from app.auth.models import User
+from app.auth.middleware import get_current_user, require_user_id
 
 router = APIRouter(prefix="/api/panic", tags=["panic"])
 
@@ -89,7 +90,7 @@ def get_panic_service() -> PanicService:
 @router.post("/duress-pin")
 async def set_duress_pin(
     request: SetDuressPINRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Set duress PIN for current user.
@@ -113,7 +114,7 @@ async def set_duress_pin(
 @router.post("/duress-pin/verify")
 async def verify_duress_pin(
     pin: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Check if a PIN is the duress PIN.
@@ -133,7 +134,7 @@ async def verify_duress_pin(
 @router.post("/quick-wipe/configure")
 async def configure_quick_wipe(
     request: ConfigureQuickWipeRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Configure quick wipe settings."""
@@ -156,7 +157,7 @@ async def configure_quick_wipe(
 @router.post("/quick-wipe/trigger")
 async def trigger_quick_wipe(
     request: TriggerQuickWipeRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Trigger quick wipe.
@@ -194,7 +195,7 @@ async def trigger_quick_wipe(
 @router.post("/dead-mans-switch/configure")
 async def configure_dead_mans_switch(
     request: ConfigureDeadMansSwitchRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Configure dead man's switch.
@@ -218,7 +219,7 @@ async def configure_dead_mans_switch(
 
 @router.post("/dead-mans-switch/checkin")
 async def checkin(
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """User checks in, resetting dead man's switch timer.
@@ -237,7 +238,7 @@ async def checkin(
 @router.post("/decoy-mode/configure")
 async def configure_decoy_mode(
     request: ConfigureDecoyModeRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Configure decoy mode.
@@ -263,7 +264,7 @@ async def configure_decoy_mode(
 
 @router.get("/decoy-mode/config")
 async def get_decoy_config(
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Get decoy mode configuration."""
@@ -284,7 +285,7 @@ async def get_decoy_config(
 @router.post("/burn-notice")
 async def create_burn_notice(
     request: CreateBurnNoticeRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Create a burn notice - signal that you may be compromised.
@@ -309,7 +310,7 @@ async def create_burn_notice(
 @router.post("/burn-notice/resolve")
 async def resolve_burn_notice(
     request: ResolveBurnNoticeRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Resolve a burn notice - confirm you're safe.
@@ -341,7 +342,7 @@ async def resolve_burn_notice(
 
 @router.post("/seed-phrase/generate")
 async def generate_seed_phrase(
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Generate a new seed phrase for identity recovery.
@@ -378,7 +379,7 @@ async def recover_from_seed_phrase(
 
 @router.get("/status")
 async def get_panic_status(
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: PanicService = Depends(get_panic_service)
 ):
     """Get status of all panic features for current user."""

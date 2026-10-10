@@ -3,11 +3,13 @@ Group Formation Protocol API
 
 Fractal group formation with physical key exchange, nesting, and fission/fusion.
 """
+from app.auth.models import User
+from app.auth.middleware import require_auth
 
 import logging
 from datetime import UTC
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
 from ..services.group_formation_service import GroupFormationService
@@ -108,7 +110,7 @@ class SplitGroupRequest(BaseModel):
 
 
 @router.post("/create", response_model=GroupResponse)
-async def create_group(request: CreateGroupRequest):
+async def create_group(request: CreateGroupRequest, _caller: User = Depends(require_auth)):
     """
     Create a new group via physical key exchange.
 
@@ -147,7 +149,7 @@ async def create_group(request: CreateGroupRequest):
 
 
 @router.post("/invite")
-async def create_invitation(request: InvitationRequest):
+async def create_invitation(request: InvitationRequest, _caller: User = Depends(require_auth)):
     """
     Create encrypted invitation for new member.
 
@@ -175,7 +177,7 @@ async def create_invitation(request: InvitationRequest):
 
 
 @router.post("/accept-invitation")
-async def accept_invitation(request: AcceptInvitationRequest):
+async def accept_invitation(request: AcceptInvitationRequest, _caller: User = Depends(require_auth)):
     """
     Accept group invitation and decrypt group key.
 
@@ -204,7 +206,7 @@ async def accept_invitation(request: AcceptInvitationRequest):
 
 
 @router.post("/qr-formation")
-async def generate_qr_token(request: QRFormationRequest):
+async def generate_qr_token(request: QRFormationRequest, _caller: User = Depends(require_auth)):
     """
     Generate QR code token for physical group formation.
 
@@ -236,7 +238,7 @@ async def generate_qr_token(request: QRFormationRequest):
 
 
 @router.post("/qr-join")
-async def join_via_qr(request: QRJoinRequest):
+async def join_via_qr(request: QRJoinRequest, _caller: User = Depends(require_auth)):
     """
     Scan QR code and join group using OTP.
 
@@ -265,7 +267,7 @@ async def join_via_qr(request: QRJoinRequest):
 
 
 @router.post("/create-nested", response_model=GroupResponse)
-async def create_nested_group(request: NestedGroupRequest):
+async def create_nested_group(request: NestedGroupRequest, _caller: User = Depends(require_auth)):
     """
     Create nested subgroup within parent group.
 
@@ -304,7 +306,7 @@ async def create_nested_group(request: NestedGroupRequest):
 
 
 @router.post("/merge")
-async def merge_groups(request: MergeGroupsRequest):
+async def merge_groups(request: MergeGroupsRequest, _caller: User = Depends(require_auth)):
     """
     Merge two groups into new federated group (fusion).
 
@@ -333,7 +335,7 @@ async def merge_groups(request: MergeGroupsRequest):
 
 
 @router.post("/split")
-async def split_group(request: SplitGroupRequest):
+async def split_group(request: SplitGroupRequest, _caller: User = Depends(require_auth)):
     """
     Split group into two (fission/secession).
 

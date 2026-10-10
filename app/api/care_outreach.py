@@ -15,6 +15,8 @@ Routes:
 - GET /api/care/metrics - Get conversion metrics
 - GET /api/care/experiences - Get conversion experiences
 """
+from app.auth.models import User
+from app.auth.middleware import require_auth
 
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
@@ -83,9 +85,13 @@ class AssessNeedsRequest(BaseModel):
 
 def get_care_service() -> CareOutreachService:
     """Dependency injection for CareOutreachService"""
-    from app.database import get_db_connection
+    import os
+    import sqlite3
+    from app.database.db import DB_PATH
 
-    conn = get_db_connection()
+    # Same database as the rest of the app (it previously imported a
+    # get_db_connection that does not exist, so every care route was a 500)
+    conn = sqlite3.connect(os.environ.get("DB_PATH") or str(DB_PATH), check_same_thread=False)
     outreach_repo = CareOutreachRepository(conn)
     vouch_repo = VouchRepository(conn)
     trust_service = WebOfTrustService(vouch_repo)
@@ -98,7 +104,7 @@ def get_care_service() -> CareOutreachService:
 @router.post("/volunteers")
 def register_volunteer(
     request: RegisterVolunteerRequest,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Register as a care volunteer
 
@@ -126,7 +132,7 @@ def register_volunteer(
 
 @router.get("/volunteers/available")
 def get_available_volunteers(
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Get volunteers who have capacity"""
     volunteers = service.outreach_repo.get_available_volunteers()
@@ -149,7 +155,7 @@ def get_available_volunteers(
 @router.post("/flag")
 def flag_for_outreach(
     request: FlagForOutreachRequest,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Flag a user for care outreach
 
@@ -184,7 +190,7 @@ def flag_for_outreach(
 
 @router.get("/assignments/active")
 def get_active_assignments(
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Get all active outreach assignments"""
     assignments = service.outreach_repo.get_active_assignments()
@@ -208,7 +214,7 @@ def get_active_assignments(
 @router.get("/assignments/{user_id}")
 def get_assignment_for_user(
     user_id: str,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Get outreach assignment for a user"""
     assignment = service.outreach_repo.get_assignment_for_user(user_id)
@@ -233,7 +239,7 @@ def get_assignment_for_user(
 @router.post("/notes")
 def add_outreach_note(
     request: AddNoteRequest,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Add a note to an outreach assignment
 
@@ -262,7 +268,7 @@ def add_outreach_note(
 @router.post("/convert")
 def mark_converted(
     request: MarkConvertedRequest,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Mark someone as having converted / come around
 
@@ -282,7 +288,7 @@ def mark_converted(
 @router.post("/chose-to-leave")
 def mark_chose_to_leave(
     assignment_id: str,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Mark someone as having chosen to leave
 
@@ -299,7 +305,7 @@ def mark_chose_to_leave(
 @router.post("/assess")
 def assess_needs(
     request: AssessNeedsRequest,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Assess needs and connect to resources
 
@@ -335,7 +341,7 @@ def assess_needs(
 @router.get("/access/{user_id}")
 def get_access_level(
     user_id: str,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Get access level for a user
 
@@ -354,7 +360,7 @@ def get_access_level(
 
 @router.get("/metrics")
 def get_conversion_metrics(
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Get conversion metrics
 
@@ -376,7 +382,7 @@ def get_conversion_metrics(
 @router.get("/experiences")
 def get_conversion_experiences(
     user_id: Optional[str] = None,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Get conversion experiences
 
@@ -399,7 +405,7 @@ def get_conversion_experiences(
 @router.post("/infiltrator")
 def handle_suspected_infiltrator(
     user_id: str,
-    service: CareOutreachService = Depends(get_care_service)
+    service: CareOutreachService = Depends(get_care_service), _caller: User = Depends(require_auth)
 ):
     """Handle suspected law enforcement / paid informant
 

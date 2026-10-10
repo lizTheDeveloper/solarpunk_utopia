@@ -108,7 +108,7 @@ async def activate_mourning(
 
 
 @router.get("/active/{cell_id}")
-async def get_active_mourning(cell_id: str):
+async def get_active_mourning(cell_id: str, _caller: User = Depends(require_auth)):
     """Get active mourning period for a cell (if any)."""
     try:
         repo = MourningRepository()
@@ -168,7 +168,7 @@ async def add_memorial_entry(
 
 
 @router.get("/memorial/{memorial_id}/entries")
-async def get_memorial_entries(memorial_id: str):
+async def get_memorial_entries(memorial_id: str, _caller: User = Depends(require_auth)):
     """Get all entries for a memorial."""
     try:
         repo = MourningRepository()
@@ -216,7 +216,7 @@ async def offer_support(
 
 
 @router.get("/support/{mourning_id}")
-async def get_support_offers(mourning_id: str):
+async def get_support_offers(mourning_id: str, _caller: User = Depends(require_auth)):
     """Get all support offers for a mourning period."""
     try:
         repo = MourningRepository()

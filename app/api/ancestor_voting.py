@@ -11,7 +11,7 @@ from datetime import datetime
 
 from app.services.ancestor_voting_service import AncestorVotingService
 from app.models.ancestor_voting import DepartureType, ProposalStatus
-from app.auth.middleware import get_current_user, require_steward
+from app.auth.middleware import get_current_user, require_auth, require_steward
 from app.auth.models import User
 
 router = APIRouter(prefix="/api/ancestor-voting", tags=["ancestor-voting"])
@@ -157,7 +157,7 @@ async def create_memorial_fund(
             final_reputation=request.final_reputation,
             departure_type=request.departure_type,
             departure_reason=request.departure_reason,
-            recorded_by=current_user["id"]
+            recorded_by=current_user.id
         )
 
         return MemorialFundResponse(
@@ -179,7 +179,7 @@ async def create_memorial_fund(
 @router.get("/memorial-fund/{fund_id}", response_model=MemorialFundResponse)
 async def get_memorial_fund(
     fund_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """Get a Memorial Fund by ID."""
@@ -205,7 +205,7 @@ async def get_memorial_fund(
 async def list_memorial_funds(
     limit: int = 50,
     offset: int = 0,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """List all Memorial Funds."""
@@ -231,7 +231,7 @@ async def list_memorial_funds(
 @router.post("/memorial-fund/request-removal")
 async def request_memorial_removal(
     request: RequestFundRemovalRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """Request removal of a Memorial Fund (family request).
@@ -248,7 +248,7 @@ async def request_memorial_removal(
 @router.get("/memorial-fund/{fund_id}/impact", response_model=FundImpactResponse)
 async def get_fund_impact(
     fund_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """Get impact metrics for a Memorial Fund.
@@ -342,7 +342,7 @@ async def veto_allocation(
 @router.post("/allocate/refund")
 async def refund_allocation(
     request: RefundAllocationRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """Refund an allocation (e.g., proposal rejected).
@@ -362,7 +362,7 @@ async def refund_allocation(
 @router.post("/allocate/complete")
 async def complete_allocation(
     request: CompleteAllocationRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """Mark allocation as completed (proposal implemented).
@@ -421,7 +421,7 @@ async def get_pending_veto_allocations(
 @router.get("/proposal/{proposal_id}/ancestors", response_model=List[ProposalAncestorResponse])
 async def get_proposal_ancestors(
     proposal_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """Get all ancestors who boosted a proposal.
@@ -441,7 +441,7 @@ async def get_proposal_ancestors(
 @router.get("/allocation/{allocation_id}/audit-log", response_model=List[AuditLogResponse])
 async def get_allocation_audit_log(
     allocation_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AncestorVotingService = Depends(get_ancestor_voting_service)
 ):
     """Get audit log for an allocation (transparency).

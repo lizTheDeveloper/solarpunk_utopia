@@ -348,7 +348,7 @@ async def add_genesis_node(
 
 @router.get("/genesis", summary="List all genesis nodes")
 async def list_genesis_nodes(
-    repo: VouchRepository = Depends(get_vouch_repo),
+    repo: VouchRepository = Depends(get_vouch_repo), _caller: User = Depends(require_auth)
 ):
     """
     List all genesis nodes (trust seeds) in the network.

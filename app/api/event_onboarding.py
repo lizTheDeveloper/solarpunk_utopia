@@ -15,7 +15,8 @@ from app.models.event_onboarding import (
 from app.database.event_onboarding_repository import EventOnboardingRepository
 from app.database.vouch_repository import VouchRepository
 from app.services.web_of_trust_service import WebOfTrustService
-from app.auth.middleware import get_current_user
+from app.auth.models import User
+from app.auth.middleware import get_current_user, require_auth
 from app.models.vouch import TRUST_THRESHOLDS
 
 
@@ -43,7 +44,7 @@ def get_trust_service(repo: VouchRepository = Depends(get_vouch_repo)):
 @router.post("/event/create", response_model=EventInvite, summary="Create event invite (stewards only)")
 async def create_event_invite(
     request: CreateEventInviteRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: EventOnboardingRepository = Depends(get_onboarding_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
@@ -89,10 +90,20 @@ async def create_event_invite(
     return event_invite
 
 
+@router.get("/event/my", response_model=List[EventInvite], summary="Get my event invites")
+async def get_my_event_invites(
+    current_user: User = Depends(require_auth),
+    repo: EventOnboardingRepository = Depends(get_onboarding_repo),
+):
+    """Get all event invites you've created."""
+    events = repo.get_event_invites_by_creator(current_user.id)
+    return events
+
+
 @router.get("/event/{event_id}", response_model=EventInvite, summary="Get event invite details")
 async def get_event_invite(
     event_id: str,
-    repo: EventOnboardingRepository = Depends(get_onboarding_repo),
+    repo: EventOnboardingRepository = Depends(get_onboarding_repo), _caller: User = Depends(require_auth)
 ):
     """Get details of an event invite."""
     event = repo.get_event_invite(event_id)
@@ -117,20 +128,10 @@ async def get_event_by_code(
     return event
 
 
-@router.get("/event/my", response_model=List[EventInvite], summary="Get my event invites")
-async def get_my_event_invites(
-    current_user=Depends(get_current_user),
-    repo: EventOnboardingRepository = Depends(get_onboarding_repo),
-):
-    """Get all event invites you've created."""
-    events = repo.get_event_invites_by_creator(current_user.id)
-    return events
-
-
 @router.post("/event/join", summary="Join via event invite code")
 async def join_via_event(
     request: UseEventInviteRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: EventOnboardingRepository = Depends(get_onboarding_repo),
     vouch_repo: VouchRepository = Depends(get_vouch_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
@@ -186,7 +187,7 @@ async def join_via_event(
 @router.post("/batch/create", response_model=BatchInvite, summary="Create batch invite (stewards only)")
 async def create_batch_invite(
     request: CreateBatchInviteRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: EventOnboardingRepository = Depends(get_onboarding_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):
@@ -223,7 +224,7 @@ async def create_batch_invite(
 @router.post("/batch/join", summary="Join via batch invite link")
 async def join_via_batch(
     request: UseBatchInviteRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: EventOnboardingRepository = Depends(get_onboarding_repo),
     vouch_repo: VouchRepository = Depends(get_vouch_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
@@ -281,7 +282,7 @@ async def join_via_batch(
 
 @router.get("/analytics", response_model=OnboardingAnalytics, summary="Get onboarding analytics (stewards)")
 async def get_onboarding_analytics(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: EventOnboardingRepository = Depends(get_onboarding_repo),
     trust_service: WebOfTrustService = Depends(get_trust_service),
 ):

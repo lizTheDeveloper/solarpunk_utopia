@@ -17,7 +17,7 @@ from app.services.web_of_trust_service import WebOfTrustService
 from app.database.vouch_repository import VouchRepository
 from app.models.sanctuary import SanctuaryResourceType, VerificationMethod
 from app.models.vouch import TRUST_THRESHOLDS
-from app.auth.middleware import get_current_user, require_admin_key, require_steward
+from app.auth.middleware import get_current_user, require_admin_key, require_steward, require_user_id
 from app.auth.models import User
 
 router = APIRouter(prefix="/api/sanctuary", tags=["sanctuary"])
@@ -86,7 +86,7 @@ def get_trust_service(repo: VouchRepository = Depends(get_vouch_repo)):
 @router.post("/resources/offer")
 async def offer_resource(
     request: OfferResourceRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Offer a sanctuary resource.
@@ -114,7 +114,7 @@ async def offer_resource(
 @router.get("/resources/available/{cell_id}")
 async def get_available_resources(
     cell_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service),
     trust_service: WebOfTrustService = Depends(get_trust_service)
 ):
@@ -193,7 +193,7 @@ async def create_sanctuary_request(
 @router.post("/alerts/create")
 async def create_rapid_alert(
     request: CreateAlertRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Create a rapid alert for immediate danger.
@@ -221,7 +221,7 @@ async def create_rapid_alert(
 @router.get("/alerts/active/{cell_id}")
 async def get_active_alerts(
     cell_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Get active rapid alerts for a cell."""
@@ -270,7 +270,7 @@ async def run_auto_purge(
 async def verify_sanctuary_resource(
     resource_id: str,
     request: VerifyResourceRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Steward verifies a sanctuary resource.
@@ -305,7 +305,7 @@ async def verify_sanctuary_resource(
 @router.get("/resources/{resource_id}/verification-status")
 async def get_verification_status(
     resource_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Get verification status for a sanctuary resource."""
@@ -345,7 +345,7 @@ async def get_verification_status(
 @router.get("/resources/needs-verification/{cell_id}")
 async def get_resources_needing_verification(
     cell_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Get sanctuary resources that need verification or re-verification.
@@ -392,7 +392,7 @@ async def record_sanctuary_use(
     resource_id: str,
     request_id: str,
     outcome: str = "success",
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Record a sanctuary use (for quality tracking).
@@ -427,7 +427,7 @@ async def record_sanctuary_use(
 async def get_high_trust_resources(
     cell_id: str,
     resource_type: Optional[SanctuaryResourceType] = None,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Get sanctuary resources suitable for CRITICAL severity needs.

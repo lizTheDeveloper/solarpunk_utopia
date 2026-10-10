@@ -8,6 +8,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api/interceptors';
 
 interface AnonymousGift {
   id: string;
@@ -35,7 +36,7 @@ export const CommunityShelfPage: React.FC = () => {
       const params = new URLSearchParams();
       if (category) params.append('category', category);
 
-      const response = await fetch(`http://localhost:8001/vf/listings/community-shelf?${params}`);
+      const response = await authFetch(`http://localhost:8001/vf/listings/community-shelf?${params}`);
       const data = await response.json();
 
       setGifts(data.gifts || []);
@@ -49,7 +50,7 @@ export const CommunityShelfPage: React.FC = () => {
   const takeGift = async (giftId: string) => {
     // Update status to fulfilled (taken)
     try {
-      await fetch(`http://localhost:8001/vf/listings/${giftId}`, {
+      await authFetch(`http://localhost:8001/vf/listings/${giftId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'fulfilled' })

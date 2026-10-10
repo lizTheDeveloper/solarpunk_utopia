@@ -19,6 +19,7 @@ export default function NodeConfigPage() {
   const [enableBridge, setEnableBridge] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -45,7 +46,7 @@ export default function NodeConfigPage() {
         admin_contact: adminContact.trim() || null,
         enable_ai_inference: enableAI,
         enable_bridge_mode: enableBridge,
-      });
+      }, setupToken.trim() ? { headers: { 'X-Setup-Token': setupToken.trim() } } : undefined);
 
       // Redirect to login after successful configuration
       navigate('/login');
@@ -74,6 +75,25 @@ export default function NodeConfigPage() {
 
         {/* Configuration Form */}
         <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Setup token: needed when this node is reached over the network */}
+          <div>
+            <label htmlFor="setupToken" className="block text-sm font-medium text-gray-700 mb-2">
+              Setup token
+            </label>
+            <input
+              id="setupToken"
+              type="password"
+              autoComplete="off"
+              value={setupToken}
+              onChange={(e) => setSetupToken(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+            />
+            <p className="mt-1 text-sm text-gray-500">
+              Not needed when setting up on this device. On a server, use the
+              NODE_SETUP_TOKEN the operator set, so nobody else can claim the node first.
+            </p>
+          </div>
+
           {/* Mesh Name */}
           <div>
             <label

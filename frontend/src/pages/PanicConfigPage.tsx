@@ -10,6 +10,7 @@
  */
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { authFetch } from '../api/interceptors';
 
 interface PanicStatus {
   duress_pin: { enabled: boolean };
@@ -43,7 +44,7 @@ export default function PanicConfigPage() {
 
   const fetchStatus = async () => {
     try {
-      const res = await fetch('/api/panic/status');
+      const res = await authFetch('/api/panic/status');
       if (!res.ok) throw new Error('Failed to fetch panic status');
       const data = await res.json();
       setStatus(data);
@@ -60,7 +61,7 @@ export default function PanicConfigPage() {
     setSuccess(null);
 
     try {
-      const res = await fetch('/api/panic/duress-pin', {
+      const res = await authFetch('/api/panic/duress-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ duress_pin: duressPIN })
@@ -82,7 +83,7 @@ export default function PanicConfigPage() {
     setSuccess(null);
 
     try {
-      const res = await fetch('/api/panic/quick-wipe/configure', {
+      const res = await authFetch('/api/panic/quick-wipe/configure', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -107,7 +108,7 @@ export default function PanicConfigPage() {
     setSuccess(null);
 
     try {
-      const res = await fetch('/api/panic/dead-mans-switch/configure', {
+      const res = await authFetch('/api/panic/dead-mans-switch/configure', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -131,7 +132,7 @@ export default function PanicConfigPage() {
     setSuccess(null);
 
     try {
-      const res = await fetch('/api/panic/decoy-mode/configure', {
+      const res = await authFetch('/api/panic/decoy-mode/configure', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -155,7 +156,7 @@ export default function PanicConfigPage() {
     setSuccess(null);
 
     try {
-      const res = await fetch('/api/panic/seed-phrase/generate', {
+      const res = await authFetch('/api/panic/seed-phrase/generate', {
         method: 'POST'
       });
 

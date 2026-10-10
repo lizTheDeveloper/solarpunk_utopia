@@ -3,6 +3,9 @@ API endpoints for Local Cells (Molecules)
 
 Cells are geographic communities of 5-50 people who can meet IRL.
 """
+from app.auth.models import User
+from app.auth.middleware import require_auth
+from app.auth.middleware import require_user_id
 
 from fastapi import APIRouter, HTTPException, Depends, Header
 from typing import List, Optional
@@ -79,7 +82,7 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> str:
 @router.post("/", response_model=Cell)
 async def create_cell(
     request: CreateCellRequest,
-    user_id: str = Depends(get_current_user)
+    user_id: str = Depends(require_user_id)
 ):
     """
     Create a new local cell.
@@ -141,7 +144,7 @@ async def list_cells(
     lat: Optional[float] = None,
     lon: Optional[float] = None,
     radius_km: float = 50.0,
-    accepting_members_only: bool = False
+    accepting_members_only: bool = False, _caller: User = Depends(require_auth)
 ):
     """
     List cells, optionally filtered by location.
@@ -196,7 +199,7 @@ async def list_cells(
 
 
 @router.get("/{cell_id}", response_model=Cell)
-async def get_cell(cell_id: str):
+async def get_cell(cell_id: str, _caller: User = Depends(require_auth)):
     """Get details for a specific cell"""
     db = await get_db()
 
@@ -222,7 +225,7 @@ async def get_cell(cell_id: str):
 
 
 @router.get("/{cell_id}/members", response_model=List[CellMembership])
-async def get_cell_members(cell_id: str):
+async def get_cell_members(cell_id: str, _caller: User = Depends(require_auth)):
     """Get all members of a cell"""
     db = await get_db()
 
@@ -254,7 +257,7 @@ async def get_cell_members(cell_id: str):
 async def invite_to_cell(
     cell_id: str,
     request: InviteToCellRequest,
-    user_id: str = Depends(get_current_user)
+    user_id: str = Depends(require_user_id)
 ):
     """
     Invite a user to join the cell.
@@ -308,7 +311,7 @@ async def invite_to_cell(
 async def accept_cell_invitation(
     cell_id: str,
     invitation_id: str,
-    user_id: str = Depends(get_current_user)
+    user_id: str = Depends(require_user_id)
 ):
     """Accept an invitation to join a cell"""
     db = await get_db()
@@ -362,7 +365,7 @@ async def accept_cell_invitation(
 
 
 @router.get("/my/cells", response_model=List[Cell])
-async def get_my_cells(user_id: str = Depends(get_current_user)):
+async def get_my_cells(user_id: str = Depends(require_user_id)):
     """Get all cells the current user is a member of"""
     db = await get_db()
 

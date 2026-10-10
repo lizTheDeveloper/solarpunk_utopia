@@ -67,6 +67,17 @@ async def require_auth(user: Optional[User] = Depends(get_current_user)) -> User
     return user
 
 
+async def require_user_id(user: User = Depends(require_auth)) -> str:
+    """
+    Require an authenticated user and return just their id.
+
+    For routes that only need the caller's id (``user_id: str``). Never use
+    the optional get_current_user for those: it returns None for anonymous
+    callers, so the route would run unauthenticated.
+    """
+    return user.id
+
+
 async def require_admin_key(x_admin_key: Optional[str] = Header(None)):
     """
     Require admin API key for admin-only endpoints.
@@ -81,7 +92,7 @@ async def require_admin_key(x_admin_key: Optional[str] = Header(None)):
     """
     if not ADMIN_API_KEY:
         raise HTTPException(
-            status_code=500,
+            status_code=503,
             detail="Admin API key not configured (set ADMIN_API_KEY environment variable)"
         )
 

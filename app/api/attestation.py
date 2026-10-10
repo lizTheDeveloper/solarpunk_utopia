@@ -26,7 +26,8 @@ from app.database.vouch_repository import VouchRepository
 from app.services.attestation_service import AttestationService
 from app.services.crypto_service import CryptoService
 from app.services.web_of_trust_service import WebOfTrustService
-from app.auth.middleware import get_current_user
+from app.auth.models import User
+from app.auth.middleware import get_current_user, require_auth
 
 
 router = APIRouter(prefix="/attestation", tags=["network-import"])
@@ -76,7 +77,7 @@ async def create_attestation(
     signatures: List[str],
     threshold_required: int = 3,
     expires_at: Optional[str] = None,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """
@@ -123,7 +124,7 @@ async def create_attestation(
 @router.get("/{attestation_id}", response_model=Attestation, summary="Get attestation by ID")
 async def get_attestation(
     attestation_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: AttestationRepository = Depends(get_attestation_repo),
 ):
     """Get an attestation by ID."""
@@ -137,7 +138,7 @@ async def get_attestation(
 @router.get("/type/{type}", response_model=List[Attestation], summary="Get attestations by type")
 async def get_attestations_by_type(
     type: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: AttestationRepository = Depends(get_attestation_repo),
 ):
     """Get all attestations of a specific type."""
@@ -148,7 +149,7 @@ async def get_attestations_by_type(
 @router.get("/verify/{attestation_id}", summary="Verify attestation signatures")
 async def verify_attestation(
     attestation_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: AttestationRepository = Depends(get_attestation_repo),
     service: AttestationService = Depends(get_attestation_service),
 ):
@@ -174,7 +175,7 @@ async def verify_attestation(
 async def claim_in_person(
     attestation_id: str,
     verifier_steward_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """
@@ -208,7 +209,7 @@ async def claim_challenge(
     attestation_id: str,
     challenge_id: str,
     answer: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """
@@ -238,7 +239,7 @@ async def claim_challenge(
 async def claim_mesh_vouch(
     attestation_id: str,
     voucher_cohort_member_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """
@@ -267,7 +268,7 @@ async def claim_mesh_vouch(
 
 @router.get("/claims/my", response_model=List[AttestationClaim], summary="Get my attestation claims")
 async def get_my_claims(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: AttestationRepository = Depends(get_attestation_repo),
 ):
     """Get all attestation claims for current user."""
@@ -277,7 +278,7 @@ async def get_my_claims(
 
 @router.get("/claims/verified", response_model=List[AttestationClaim], summary="Get my verified claims")
 async def get_my_verified_claims(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: AttestationRepository = Depends(get_attestation_repo),
 ):
     """Get only verified attestation claims for current user."""
@@ -292,7 +293,7 @@ async def create_challenge(
     attestation_id: str,
     question: str,
     answer: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """
@@ -322,7 +323,7 @@ async def create_challenge(
 @router.get("/challenge/{attestation_id}", response_model=List[ChallengeQuestion], summary="Get active challenges")
 async def get_challenges(
     attestation_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     repo: AttestationRepository = Depends(get_attestation_repo),
 ):
     """Get active challenge questions for an attestation."""
@@ -340,7 +341,7 @@ async def get_challenges(
 @router.post("/bulk-vouch", summary="Bulk vouch for multiple people (steward only)")
 async def bulk_vouch(
     request: BulkVouchRequest,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """
@@ -372,7 +373,7 @@ async def bulk_vouch(
 @router.get("/steward/accountability/{steward_id}", response_model=StewardVouchRecord, summary="Get steward accountability")
 async def get_steward_accountability(
     steward_id: str,
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """
@@ -392,7 +393,7 @@ async def get_steward_accountability(
 
 @router.get("/steward/my-accountability", response_model=StewardVouchRecord, summary="Get my accountability")
 async def get_my_accountability(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """Get your own steward accountability record."""
@@ -404,7 +405,7 @@ async def get_my_accountability(
 
 @router.get("/trust-bonus", summary="Get trust bonus from attestations")
 async def get_trust_bonus(
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AttestationService = Depends(get_attestation_service),
 ):
     """

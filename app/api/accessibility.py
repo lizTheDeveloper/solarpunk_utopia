@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 from app.database.db import get_db
 from app.database.accessibility_repository import AccessibilityRepository
 from app.services.accessibility_service import AccessibilityService
-from app.auth.middleware import get_current_user
+from app.auth.models import User
+from app.auth.middleware import get_current_user, require_auth
 
 router = APIRouter(prefix="/api/accessibility", tags=["accessibility"])
 
@@ -115,12 +116,12 @@ async def get_service(db=Depends(get_db)) -> AccessibilityService:
 @router.patch("/preferences", response_model=dict)
 async def update_preferences(
     request: PreferencesUpdate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AccessibilityService = Depends(get_service),
 ):
     """Update user accessibility preferences"""
     await service.update_preferences(
-        user_id=current_user["id"],
+        user_id=current_user.id,
         uses_screen_reader=request.uses_screen_reader,
         uses_voice_control=request.uses_voice_control,
         uses_high_contrast=request.uses_high_contrast,
@@ -133,11 +134,11 @@ async def update_preferences(
 
 @router.get("/preferences", response_model=PreferencesResponse)
 async def get_preferences(
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AccessibilityService = Depends(get_service),
 ):
     """Get user accessibility preferences"""
-    prefs = await service.get_preferences(current_user["id"])
+    prefs = await service.get_preferences(current_user.id)
 
     if not prefs:
         # Return defaults
@@ -166,12 +167,12 @@ async def get_preferences(
 @router.post("/track-feature", response_model=dict)
 async def track_feature_usage(
     request: FeatureUsageTrack,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AccessibilityService = Depends(get_service),
 ):
     """Track usage of an accessibility feature"""
     usage = await service.track_feature_use(
-        user_id=current_user["id"],
+        user_id=current_user.id,
         feature_name=request.feature_name,
         platform=request.platform,
         device_info=request.device_info,
@@ -186,12 +187,12 @@ async def track_feature_usage(
 @router.post("/feedback", response_model=FeedbackResponse)
 async def submit_feedback(
     request: FeedbackCreate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: AccessibilityService = Depends(get_service),
 ):
     """Submit accessibility feedback"""
     feedback = await service.submit_feedback(
-        user_id=current_user["id"],
+        user_id=current_user.id,
         issue_type=request.issue_type,
         component_affected=request.component_affected,
         description=request.description,
@@ -217,7 +218,7 @@ async def submit_feedback(
 @router.get("/feedback", response_model=List[FeedbackResponse])
 async def get_open_feedback(
     severity: Optional[str] = None,
-    service: AccessibilityService = Depends(get_service),
+    service: AccessibilityService = Depends(get_service), _caller: User = Depends(require_auth)
 ):
     """Get open accessibility feedback"""
     issues = await service.get_open_issues(severity)
@@ -244,7 +245,7 @@ async def get_open_feedback(
 @router.get("/metrics", response_model=MetricsResponse)
 async def get_metrics(
     days_back: int = 30,
-    service: AccessibilityService = Depends(get_service),
+    service: AccessibilityService = Depends(get_service), _caller: User = Depends(require_auth)
 ):
     """Get accessibility metrics"""
     metrics = await service.get_metrics(days_back)

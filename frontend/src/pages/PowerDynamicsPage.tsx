@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api/interceptors';
 
 interface PowerAlert {
   id: string;
@@ -31,7 +32,7 @@ export const PowerDynamicsPage: React.FC = () => {
   const loadAlerts = async () => {
     setLoading(true);
     try {
-      const response = await fetch('http://localhost:8001/api/power-dynamics/alerts');
+      const response = await authFetch('http://localhost:8001/api/power-dynamics/alerts');
       const data = await response.json();
       setAlerts(data.alerts || []);
     } catch (error) {

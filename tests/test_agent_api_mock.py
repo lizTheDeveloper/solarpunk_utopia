@@ -27,12 +27,26 @@ def _csrf_headers(client: TestClient) -> dict:
     return {"X-CSRF-Token": token}
 
 
+def _member_headers(client: TestClient, name: str = "agent-api-member") -> dict:
+    token = client.post("/auth/register", json={"name": name}).json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _as_steward():
+    """Run a block as a steward (trust >= 0.9) without building a vouch chain."""
+    from app.auth.middleware import require_steward
+    from app.auth.models import User
+    from datetime import datetime
+    app.dependency_overrides[require_steward] = lambda: User(id="steward-1", name="steward", created_at=datetime.now())
+
+
 def test_list_agents():
     """Test GET /agents endpoint"""
     print("\n=== Test 1: GET /agents ===")
     client = TestClient(app)
 
-    response = client.get("/agents")
+    assert client.get("/agents").status_code == 401
+    response = client.get("/agents", headers=_member_headers(client))
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
     data = response.json()
@@ -50,11 +64,19 @@ def test_run_agent():
     print("\n=== Test 2: POST /agents/mutual-aid-matchmaker/run ===")
     client = TestClient(app)
 
-    response = client.post(
-        "/agents/mutual-aid-matchmaker/run",
-        json={},
-        headers=_csrf_headers(client),
-    )
+    # Running an agent is a steward action
+    member = client.post("/agents/mutual-aid-matchmaker/run", json={},
+                         headers={**_csrf_headers(client), **_member_headers(client)})
+    assert member.status_code == 403
+    _as_steward()
+    try:
+        response = client.post(
+            "/agents/mutual-aid-matchmaker/run",
+            json={},
+            headers=_csrf_headers(client),
+        )
+    finally:
+        app.dependency_overrides.clear()
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
     data = response.json()
@@ -90,15 +112,23 @@ def test_list_proposals():
     print("\n=== Test 3: GET /agents/proposals ===")
     client = TestClient(app)
 
-    # First run an agent to generate proposals
-    client.post(
-        "/agents/mutual-aid-matchmaker/run",
-        json={},
-        headers=_csrf_headers(client),
-    )
+    # First run an agent to generate proposals (steward action)
+    _as_steward()
+    try:
+        client.post(
+            "/agents/mutual-aid-matchmaker/run",
+            json={},
+            headers=_csrf_headers(client),
+        )
+    finally:
+        app.dependency_overrides.clear()
 
-    # Now list proposals
-    response = client.get("/agents/proposals")
+    # Proposals involve people's needs: anonymous listing is refused...
+    assert client.get("/agents/proposals").status_code == 401
+
+    # ...and an authenticated user sees the proposals that involve them
+    token = client.post("/auth/register", json={"name": "proposal-viewer"}).json()["token"]
+    response = client.get("/agents/proposals", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
     data = response.json()
@@ -114,7 +144,8 @@ def test_get_agent_settings():
     print("\n=== Test 4: GET /agents/settings/mutual-aid-matchmaker ===")
     client = TestClient(app)
 
-    response = client.get("/agents/settings/mutual-aid-matchmaker")
+    assert client.get("/agents/settings/mutual-aid-matchmaker").status_code == 401
+    response = client.get("/agents/settings/mutual-aid-matchmaker", headers=_member_headers(client))
     assert response.status_code == 200, f"Expected 200, got {response.status_code}"
 
     data = response.json()
@@ -154,7 +185,7 @@ def test_approve_proposal():
     asyncio.run(approval_tracker.store_proposal(proposal))
 
     # Find the stored proposal through the public API
-    list_response = client.get("/agents/proposals")
+    list_response = client.get("/agents/proposals", headers=auth_headers)
     assert list_response.status_code == 200, f"Expected 200, got {list_response.status_code}"
     stored = [p for p in list_response.json()["proposals"] if p["proposal_id"] == proposal.proposal_id]
     assert stored, "Stored proposal should be listed by GET /agents/proposals"

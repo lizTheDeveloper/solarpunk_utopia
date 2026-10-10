@@ -7,6 +7,9 @@ Provides transparency into AI matching decisions:
 - Bias detection reports
 - User preferences
 """
+from app.auth.models import User
+from app.auth.middleware import require_steward
+from app.auth.middleware import require_auth
 
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Optional, List
@@ -100,7 +103,7 @@ async def get_match_explanation(
     match_id: str,
     user_id: str,
     repo: TransparencyRepository = Depends(get_transparency_repo),
-    service: TransparencyService = Depends(get_transparency_service),
+    service: TransparencyService = Depends(get_transparency_service), _caller: User = Depends(require_auth)
 ):
     """
     Get detailed explanation for a match.
@@ -159,7 +162,7 @@ async def get_match_explanation(
 @router.get("/weights", response_model=List[dict])
 async def list_matching_weights(
     community_id: Optional[str] = None,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
 ):
     """
     List all weight configurations for a community.
@@ -173,7 +176,7 @@ async def list_matching_weights(
 @router.get("/weights/active", response_model=dict)
 async def get_active_weights(
     community_id: Optional[str] = None,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
 ):
     """Get currently active matching weights for community"""
     weights = await repo.get_active_weights(community_id)
@@ -184,7 +187,7 @@ async def get_active_weights(
 async def create_matching_weights(
     request: WeightsRequest,
     user_id: str,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_steward)
 ):
     """
     Create new matching weights configuration.
@@ -228,7 +231,7 @@ async def create_matching_weights(
 async def update_matching_weights(
     weights_id: str,
     request: WeightsRequest,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_steward)
 ):
     """Update existing matching weights configuration"""
     # Validate weights sum to 1.0
@@ -265,7 +268,7 @@ async def update_matching_weights(
 @router.post("/bias-detection/run", response_model=dict)
 async def run_bias_detection(
     request: BiasReportRequest,
-    service: TransparencyService = Depends(get_transparency_service),
+    service: TransparencyService = Depends(get_transparency_service), _caller: User = Depends(require_steward)
 ):
     """
     Run bias detection analysis on matching patterns.
@@ -291,7 +294,7 @@ async def list_bias_reports(
     status: Optional[str] = None,
     bias_detected_only: bool = False,
     limit: int = 20,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
 ):
     """List bias detection reports"""
     status_enum = BiasReportStatus(status) if status else None
@@ -309,7 +312,7 @@ async def list_bias_reports(
 @router.get("/bias-detection/reports/{report_id}", response_model=dict)
 async def get_bias_report(
     report_id: str,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
 ):
     """Get specific bias detection report"""
     report = await repo.get_bias_report(report_id)
@@ -324,7 +327,7 @@ async def get_bias_report(
 @router.get("/preferences/{user_id}", response_model=dict)
 async def get_transparency_preferences(
     user_id: str,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
 ):
     """Get user transparency preferences"""
     prefs = await repo.get_transparency_preferences(user_id)
@@ -335,7 +338,7 @@ async def get_transparency_preferences(
 async def update_transparency_preferences(
     user_id: str,
     request: PreferencesRequest,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
 ):
     """Update user transparency preferences"""
     prefs = TransparencyPreferences(
@@ -357,7 +360,7 @@ async def update_transparency_preferences(
 async def get_transparency_stats(
     community_id: Optional[str] = None,
     days_back: int = 30,
-    repo: TransparencyRepository = Depends(get_transparency_repo),
+    repo: TransparencyRepository = Depends(get_transparency_repo), _caller: User = Depends(require_auth)
 ):
     """
     Get overview statistics about matching transparency.

@@ -1,4 +1,5 @@
 import { Listing, SharingPreference } from '../types/valueflows';
+import { authFetch } from './interceptors';
 
 const API_BASE = import.meta.env.VITE_VF_API_URL || 'http://localhost:8001';
 
@@ -39,7 +40,7 @@ export async function discoverResources(
     params.append('min_trust', filters.min_trust.toString());
   }
 
-  const response = await fetch(`${API_BASE}/discovery/resources?${params}`);
+  const response = await authFetch(`${API_BASE}/discovery/resources?${params}`);
   if (!response.ok) {
     throw new Error(`Discovery failed: ${response.statusText}`);
   }
@@ -53,7 +54,7 @@ export async function discoverResources(
 export async function getSharingPreference(
   userId: string
 ): Promise<SharingPreference> {
-  const response = await fetch(`${API_BASE}/discovery/preferences/${userId}`);
+  const response = await authFetch(`${API_BASE}/discovery/preferences/${userId}`);
   if (!response.ok) {
     throw new Error(`Failed to get sharing preference: ${response.statusText}`);
   }
@@ -68,7 +69,7 @@ export async function updateSharingPreference(
   userId: string,
   updates: Partial<SharingPreference>
 ): Promise<SharingPreference> {
-  const response = await fetch(`${API_BASE}/discovery/preferences/${userId}`, {
+  const response = await authFetch(`${API_BASE}/discovery/preferences/${userId}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -90,7 +91,7 @@ export async function createSharingPreference(
   userId: string,
   preference: Omit<SharingPreference, 'user_id' | 'updated_at'>
 ): Promise<SharingPreference> {
-  const response = await fetch(`${API_BASE}/discovery/preferences/${userId}`, {
+  const response = await authFetch(`${API_BASE}/discovery/preferences/${userId}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

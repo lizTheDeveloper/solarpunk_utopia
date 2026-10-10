@@ -4,6 +4,10 @@ Governance API - Endpoints for silence weight voting.
 bell hooks: "The function of art is to do more than tell it like it is -
 it's to imagine what is possible."
 """
+from app.auth.models import User
+from app.auth.middleware import require_steward
+from app.auth.middleware import require_auth
+from app.auth.middleware import require_user_id
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List, Optional
@@ -36,7 +40,7 @@ async def require_moderator() -> str:
 @router.post("/votes/create", response_model=VoteSession)
 async def create_vote_session(
     request: CreateVoteRequest,
-    service: GovernanceService = Depends(get_governance_service)
+    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_auth)
 ):
     """
     Create a new vote session.
@@ -59,7 +63,7 @@ async def create_vote_session(
 async def cast_vote(
     session_id: str,
     request: CastVoteRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: GovernanceService = Depends(get_governance_service)
 ):
     """
@@ -81,7 +85,7 @@ async def cast_vote(
 @router.get("/votes/{session_id}/silence-metrics", response_model=SilenceMetrics)
 async def get_silence_metrics(
     session_id: str,
-    service: GovernanceService = Depends(get_governance_service)
+    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_auth)
 ):
     """
     Get silence weight and participation metrics.
@@ -101,7 +105,7 @@ async def get_silence_metrics(
 async def send_check_in(
     session_id: str,
     moderator_id: str = Depends(require_moderator),
-    service: GovernanceService = Depends(get_governance_service)
+    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_steward)
 ):
     """
     Send gentle check-in to silent voters.
@@ -131,7 +135,7 @@ async def extend_vote(
     session_id: str,
     request: ExtendVoteRequest,
     moderator_id: str = Depends(require_moderator),
-    service: GovernanceService = Depends(get_governance_service)
+    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_auth)
 ):
     """
     Extend voting period (useful for low participation).
@@ -153,7 +157,7 @@ async def extend_vote(
 @router.get("/votes/active/{cell_id}", response_model=List[dict])
 async def get_active_votes(
     cell_id: str,
-    service: GovernanceService = Depends(get_governance_service)
+    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_auth)
 ):
     """
     Get active vote sessions for a cell, enriched with silence metrics.
@@ -186,7 +190,7 @@ async def get_active_votes(
 @router.get("/votes/{session_id}", response_model=VoteSession)
 async def get_vote_session(
     session_id: str,
-    service: GovernanceService = Depends(get_governance_service)
+    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_auth)
 ):
     """Get a specific vote session"""
     session = await service.get_session(session_id)
@@ -198,7 +202,7 @@ async def get_vote_session(
 @router.post("/votes/purge-outreach")
 async def purge_outreach(
     moderator_id: str = Depends(require_moderator),
-    service: GovernanceService = Depends(get_governance_service)
+    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_steward)
 ):
     """
     Manually trigger outreach purge (privacy protection).

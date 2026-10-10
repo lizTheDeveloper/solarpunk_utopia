@@ -11,7 +11,7 @@ from datetime import datetime
 
 from app.services.mycelial_strike_service import MycelialStrikeService
 from app.models.mycelial_strike import AbuseType, OverrideAction, ThrottleLevel
-from app.auth.middleware import get_current_user, require_steward
+from app.auth.middleware import get_current_user, require_auth, require_steward
 from app.auth.models import User
 
 router = APIRouter(prefix="/api/mycelial-strike", tags=["mycelial-strike"])
@@ -121,7 +121,7 @@ def get_mycelial_strike_service() -> MycelialStrikeService:
 @router.post("/alert", response_model=WarlordAlertResponse)
 async def create_warlord_alert(
     request: CreateWarlordAlertRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: MycelialStrikeService = Depends(get_mycelial_strike_service)
 ):
     """Create a Warlord Alert about extractive behavior.
@@ -184,7 +184,7 @@ async def create_warlord_alert(
 @router.get("/strike/status/{user_id}", response_model=StrikeStatusResponse)
 async def get_strike_status(
     user_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: MycelialStrikeService = Depends(get_mycelial_strike_service)
 ):
     """Get strike status for a user (transparency view).
@@ -204,7 +204,7 @@ async def get_strike_status(
 @router.get("/strike/active/{user_id}", response_model=List[LocalStrikeResponse])
 async def get_active_strikes(
     user_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: MycelialStrikeService = Depends(get_mycelial_strike_service)
 ):
     """Get all active strikes against a user."""
@@ -242,7 +242,7 @@ async def get_active_strikes(
 @router.post("/behavior/update")
 async def update_behavior(
     request: UpdateBehaviorRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: MycelialStrikeService = Depends(get_mycelial_strike_service)
 ):
     """Update behavior tracking for a user.

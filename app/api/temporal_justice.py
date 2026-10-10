@@ -424,7 +424,7 @@ async def create_chunk_offer(
 @router.get("/chunk-offers", response_model=List[ChunkOfferResponse])
 async def get_chunk_offers(
     category: Optional[str] = None,
-    service: TemporalJusticeService = Depends(get_service),
+    service: TemporalJusticeService = Depends(get_service), _caller: User = Depends(require_auth)
 ):
     """Get available chunk offers"""
     chunks = await service.get_available_chunk_offers(category)
@@ -473,7 +473,7 @@ async def claim_chunk_offer(
 @router.get("/metrics", response_model=TemporalJusticeMetricsResponse)
 async def get_temporal_justice_metrics(
     days_back: int = 30,
-    service: TemporalJusticeService = Depends(get_service),
+    service: TemporalJusticeService = Depends(get_service), _caller: User = Depends(require_auth)
 ):
     """Get temporal justice metrics"""
     metrics = await service.get_temporal_justice_metrics(days_back)

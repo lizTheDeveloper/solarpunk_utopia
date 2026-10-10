@@ -9,6 +9,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { RestModeToggle } from '../components/RestModeToggle';
 import { UserStatusBadge } from '../components/UserStatusBadge';
 import { PinSettings } from '../components/PinSettings';
+import { authFetch } from '../api/interceptors';
 
 export const ProfilePage: React.FC = () => {
   const { user } = useAuth();
@@ -24,7 +25,7 @@ export const ProfilePage: React.FC = () => {
 
   const loadUserStatus = async () => {
     try {
-      const response = await fetch(`http://localhost:8000/vf/agents/${user.id}`);
+      const response = await authFetch(`http://localhost:8000/vf/agents/${user.id}`);
       const data = await response.json();
 
       setStatus(data.status || 'active');
@@ -38,7 +39,7 @@ export const ProfilePage: React.FC = () => {
 
   const handleStatusUpdate = async (newStatus: string, newNote: string) => {
     try {
-      const response = await fetch(`http://localhost:8000/vf/agents/${user.id}`, {
+      const response = await authFetch(`http://localhost:8000/vf/agents/${user.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

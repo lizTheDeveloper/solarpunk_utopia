@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '../api/interceptors';
 
 interface NetworkMetrics {
   transaction_count: number;
@@ -37,7 +38,7 @@ export const NetworkImpactWidget: React.FC<NetworkImpactWidgetProps> = ({
 
     try {
       // Fetch exchange counts from the exchanges API
-      const response = await fetch('/vf/exchanges');
+      const response = await authFetch('/vf/exchanges');
       const data = await response.json();
 
       if (data.exchanges) {

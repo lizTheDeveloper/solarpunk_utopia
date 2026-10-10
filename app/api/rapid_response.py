@@ -15,7 +15,7 @@ from typing import Optional, List
 from app.services.rapid_response_service import RapidResponseService
 from app.services.web_of_trust_service import WebOfTrustService
 from app.database.vouch_repository import VouchRepository
-from app.auth.middleware import get_current_user, require_admin_key, require_steward
+from app.auth.middleware import get_current_user, require_admin_key, require_steward, require_user_id
 from app.auth.models import User
 from app.models.rapid_response import (
     AlertLevel,
@@ -106,7 +106,7 @@ def get_trust_service() -> WebOfTrustService:
 @router.post("/alerts/trigger")
 async def trigger_alert(
     request: TriggerAlertRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service),
     trust_service: WebOfTrustService = Depends(get_trust_service)
 ):
@@ -163,7 +163,7 @@ async def trigger_alert(
 @router.get("/alerts/active/{cell_id}")
 async def get_active_alerts(
     cell_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Get all active alerts for a cell."""
@@ -192,7 +192,7 @@ async def get_active_alerts(
 @router.get("/alerts/{alert_id}")
 async def get_alert_detail(
     alert_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Get full details for an alert (including responders and timeline)."""
@@ -253,7 +253,7 @@ async def get_alert_detail(
 @router.post("/alerts/{alert_id}/confirm")
 async def confirm_alert(
     alert_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Confirm an alert (prevents auto-downgrade for CRITICAL alerts)."""
@@ -299,7 +299,7 @@ async def claim_coordinator(
 @router.post("/alerts/resolve")
 async def resolve_alert(
     request: ResolveAlertRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Resolve an alert (coordinator only)."""
@@ -328,7 +328,7 @@ async def resolve_alert(
 @router.post("/responders/respond")
 async def respond_to_alert(
     request: RespondToAlertRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Indicate response to an alert."""
@@ -353,7 +353,7 @@ async def respond_to_alert(
 @router.get("/responders/{alert_id}")
 async def get_responders(
     alert_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Get all responders for an alert."""
@@ -383,7 +383,7 @@ async def get_responders(
 @router.post("/updates/post")
 async def post_update(
     request: PostUpdateRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Post a status update (usually coordinator)."""
@@ -406,7 +406,7 @@ async def post_update(
 @router.get("/updates/{alert_id}")
 async def get_alert_timeline(
     alert_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Get chronological timeline of updates for an alert."""
@@ -433,7 +433,7 @@ async def get_alert_timeline(
 @router.post("/media/upload")
 async def upload_media(
     request: UploadMediaRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Upload encrypted media documentation."""
@@ -458,7 +458,7 @@ async def upload_media(
 @router.get("/media/{alert_id}")
 async def get_alert_media(
     alert_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Get all media for an alert."""
@@ -487,7 +487,7 @@ async def get_alert_media(
 @router.post("/reviews/create")
 async def create_review(
     request: CreateReviewRequest,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Create an after-action review (coordinator)."""
@@ -516,7 +516,7 @@ async def create_review(
 @router.get("/reviews/{alert_id}")
 async def get_review(
     alert_id: str,
-    user_id: str = Depends(get_current_user),
+    user_id: str = Depends(require_user_id),
     service: RapidResponseService = Depends(get_rapid_response_service)
 ):
     """Get after-action review for an alert."""

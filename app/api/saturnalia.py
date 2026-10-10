@@ -11,7 +11,7 @@ from datetime import datetime
 
 from app.services.saturnalia_service import SaturnaliaService
 from app.models.saturnalia import SaturnaliaMode
-from app.auth.middleware import get_current_user, require_steward
+from app.auth.middleware import get_current_user, require_auth, require_steward
 from app.auth.models import User
 
 router = APIRouter(prefix="/api/saturnalia", tags=["saturnalia"])
@@ -216,7 +216,7 @@ async def update_config(
 @router.get("/config/{config_id}", response_model=SaturnaliaConfigResponse)
 async def get_config(
     config_id: str,
-    service: SaturnaliaService = Depends(get_saturnalia_service)
+    service: SaturnaliaService = Depends(get_saturnalia_service), _caller: User = Depends(require_auth)
 ):
     """Get a Saturnalia configuration."""
     config = service.get_config(config_id)
@@ -244,7 +244,7 @@ async def get_config(
 @router.get("/config/cell/{cell_id}", response_model=Optional[SaturnaliaConfigResponse])
 async def get_config_for_cell(
     cell_id: str,
-    service: SaturnaliaService = Depends(get_saturnalia_service)
+    service: SaturnaliaService = Depends(get_saturnalia_service), _caller: User = Depends(require_auth)
 ):
     """Get Saturnalia configuration for a cell."""
     config = service.get_config_for_cell(cell_id)
@@ -317,7 +317,7 @@ async def cancel_event(
 
 @router.get("/event/active", response_model=List[SaturnaliaEventResponse])
 async def get_active_events(
-    service: SaturnaliaService = Depends(get_saturnalia_service)
+    service: SaturnaliaService = Depends(get_saturnalia_service), _caller: User = Depends(require_auth)
 ):
     """Get all currently active Saturnalia events."""
     events = service.get_active_events()
@@ -327,7 +327,7 @@ async def get_active_events(
 @router.get("/event/active/cell/{cell_id}", response_model=ActiveEventStatusResponse)
 async def get_active_event_status(
     cell_id: str,
-    service: SaturnaliaService = Depends(get_saturnalia_service)
+    service: SaturnaliaService = Depends(get_saturnalia_service), _caller: User = Depends(require_auth)
 ):
     """Get active event status for a cell."""
     event = service.get_active_event_for_cell(cell_id)
@@ -351,7 +351,7 @@ async def get_active_event_status(
 @router.post("/opt-out")
 async def create_opt_out(
     request: CreateOptOutRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: SaturnaliaService = Depends(get_saturnalia_service)
 ):
     """Opt out of a Saturnalia mode.
@@ -359,7 +359,7 @@ async def create_opt_out(
     No shame in opting out - this is about safety and choice.
     """
     opt_out = service.create_opt_out(
-        user_id=current_user["id"],
+        user_id=current_user.id,
         mode=request.mode,
         scope_type=request.scope_type,
         scope_id=request.scope_id,
@@ -380,7 +380,7 @@ async def create_opt_out(
 async def check_opt_out(
     mode: str,
     scope_id: Optional[str] = None,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: SaturnaliaService = Depends(get_saturnalia_service)
 ):
     """Check if current user has opted out of a mode."""
@@ -390,7 +390,7 @@ async def check_opt_out(
         raise HTTPException(status_code=400, detail="Invalid mode")
 
     is_opted_out = service.is_user_opted_out(
-        user_id=current_user["id"],
+        user_id=current_user.id,
         mode=saturnalia_mode,
         scope_id=scope_id,
     )
@@ -403,7 +403,7 @@ async def check_opt_out(
 @router.post("/reflection", response_model=SaturnaliaReflectionResponse)
 async def create_reflection(
     request: CreateReflectionRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: SaturnaliaService = Depends(get_saturnalia_service)
 ):
     """Submit a post-event reflection.
@@ -412,7 +412,7 @@ async def create_reflection(
     """
     reflection = service.create_reflection(
         event_id=request.event_id,
-        user_id=current_user["id"],
+        user_id=current_user.id,
         what_learned=request.what_learned,
         what_surprised=request.what_surprised,
         what_changed=request.what_changed,
@@ -438,7 +438,7 @@ async def create_reflection(
 @router.get("/reflection/event/{event_id}", response_model=List[SaturnaliaReflectionResponse])
 async def get_reflections_for_event(
     event_id: str,
-    service: SaturnaliaService = Depends(get_saturnalia_service)
+    service: SaturnaliaService = Depends(get_saturnalia_service), _caller: User = Depends(require_auth)
 ):
     """Get all reflections for an event."""
     reflections = service.get_reflections_for_event(event_id)
