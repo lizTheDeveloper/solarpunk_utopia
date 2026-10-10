@@ -53,10 +53,10 @@ export function AgentsHelpStep({ onNext, onBack }: AgentsHelpStepProps) {
           borderRadius: '0.5rem',
           borderLeft: '4px solid #0ea5e9'
         }}>
-          <h3 style={{ color: '#0ea5e9', marginBottom: '0.5rem' }}>🛡️ Trust Agent</h3>
+          <h3 style={{ color: '#0ea5e9', marginBottom: '0.5rem' }}>🛡️ Safety Helper</h3>
           <p style={{ color: '#555', lineHeight: '1.6' }}>
-            Helps maintain community safety through the web-of-trust system.
-            Prevents infiltration while keeping things accessible.
+            Helps keep the community safe and welcoming,
+            while keeping the door open for new neighbors.
           </p>
         </div>
       </div>
@@ -69,8 +69,7 @@ export function AgentsHelpStep({ onNext, onBack }: AgentsHelpStepProps) {
         marginBottom: '2rem'
       }}>
         <p style={{ color: '#555', lineHeight: '1.6' }}>
-          <strong>Privacy Note:</strong> Agents run locally on your device or trusted community nodes.
-          Your data never goes to big tech companies.
+          <strong>Privacy Note:</strong> Your data never goes to big tech companies.
         </p>
       </div>
 

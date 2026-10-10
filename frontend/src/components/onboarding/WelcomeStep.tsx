@@ -28,9 +28,9 @@ export function WelcomeStep({ onNext }: WelcomeStepProps) {
       }}>
         <h3 style={{ marginBottom: '1rem', color: '#667eea' }}>What is this?</h3>
         <p style={{ color: '#555', lineHeight: '1.6' }}>
-          This is a <strong>mesh network</strong> for mutual aid and solidarity.
-          It runs on old phones, works offline, and can't be shut down by anyone.
-          Everything you share strengthens the collective.
+          This is a <strong>gift economy</strong> for mutual aid and solidarity.
+          Your neighbors share what they have and ask for what they need,
+          without money. Everything you share strengthens the community.
         </p>
       </div>
 
@@ -43,10 +43,9 @@ export function WelcomeStep({ onNext }: WelcomeStepProps) {
       }}>
         <h3 style={{ marginBottom: '1rem', color: '#f59e0b' }}>What makes it different?</h3>
         <ul style={{ color: '#555', lineHeight: '1.8', paddingLeft: '1.5rem' }}>
-          <li>No big tech surveillance</li>
-          <li>Works without internet</li>
+          <li>No money, no ledgers, no keeping score</li>
           <li>Run by the community, not corporations</li>
-          <li>Your data stays on your device</li>
+          <li>You share under the name you choose</li>
         </ul>
       </div>
 

@@ -95,7 +95,7 @@ export function OffersPage() {
 
   return (
     <div className="space-y-6">
-      {/* Singleton Mode Notice */}
+      {/* Notice shown when no community is selected yet */}
       {showCommunityNotice && (
         <Card className="bg-blue-50 border-blue-200">
           <div className="flex items-start gap-3">

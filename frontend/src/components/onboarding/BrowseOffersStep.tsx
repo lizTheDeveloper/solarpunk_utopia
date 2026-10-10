@@ -24,26 +24,12 @@ export function BrowseOffersStep({ onNext, onBack }: BrowseOffersStepProps) {
         padding: '1.5rem',
         borderRadius: '0.5rem',
         borderLeft: '4px solid #22c55e',
-        marginBottom: '1.5rem'
-      }}>
-        <h3 style={{ color: '#22c55e', marginBottom: '0.5rem' }}>🗺️ Local First</h3>
-        <p style={{ color: '#555', lineHeight: '1.6' }}>
-          The mesh network shows you offers from people nearby first.
-          This builds resilience in your local community.
-        </p>
-      </div>
-
-      <div style={{
-        background: '#fef3c7',
-        padding: '1.5rem',
-        borderRadius: '0.5rem',
-        borderLeft: '4px solid #f59e0b',
         marginBottom: '2rem'
       }}>
-        <h3 style={{ color: '#f59e0b', marginBottom: '0.5rem' }}>📱 Works Offline</h3>
+        <h3 style={{ color: '#22c55e', marginBottom: '0.5rem' }}>🗺️ Neighbors First</h3>
         <p style={{ color: '#555', lineHeight: '1.6' }}>
-          All offers are stored on your device. You can browse even without internet,
-          and exchanges sync when you're back in range.
+          You'll see offers from people in your community first.
+          This builds resilience in your local area.
         </p>
       </div>
 
