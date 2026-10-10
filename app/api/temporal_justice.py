@@ -11,10 +11,32 @@ from pydantic import BaseModel, Field
 
 from app.database.db import get_db
 from app.database.temporal_justice_repository import TemporalJusticeRepository
+from app.models.temporal_justice import SlowExchange
 from app.services.temporal_justice_service import TemporalJusticeService
-from app.auth.middleware import get_current_user
+from app.auth.middleware import require_auth
+from app.auth.models import User
 
 router = APIRouter(prefix="/api/temporal-justice", tags=["temporal-justice"])
+
+
+def _slow_exchange_response(exchange: SlowExchange) -> dict:
+    """Build the response dict for a slow exchange"""
+    return {
+        "id": exchange.id,
+        "proposal_id": exchange.proposal_id,
+        "offerer_id": exchange.offerer_id,
+        "requester_id": exchange.requester_id,
+        "what": exchange.what,
+        "category": exchange.category,
+        "expected_duration_days": exchange.expected_duration_days,
+        "deadline": exchange.deadline.isoformat() if exchange.deadline else None,
+        "status": exchange.status.value,
+        "last_contact_at": (
+            exchange.last_contact_at.isoformat() if exchange.last_contact_at else None
+        ),
+        "check_ins_count": exchange.check_ins_count,
+        "created_at": exchange.created_at.isoformat(),
+    }
 
 
 # Request/Response Models
@@ -179,12 +201,12 @@ async def get_service(db=Depends(get_db)) -> TemporalJusticeService:
 @router.post("/availability-windows", response_model=AvailabilityWindowResponse)
 async def create_availability_window(
     request: AvailabilityWindowCreate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Create an availability window"""
     window = await service.add_availability_window(
-        user_id=current_user["id"],
+        user_id=current_user.id,
         duration_minutes=request.duration_minutes,
         recurrence_type=request.recurrence_type,
         day_of_week=request.day_of_week,
@@ -213,11 +235,11 @@ async def create_availability_window(
 
 @router.get("/availability-windows", response_model=List[AvailabilityWindowResponse])
 async def get_availability_windows(
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Get user's availability windows"""
-    windows = await service.get_user_availability(current_user["id"])
+    windows = await service.get_user_availability(current_user.id)
 
     return [
         AvailabilityWindowResponse(
@@ -244,7 +266,7 @@ async def get_availability_windows(
 @router.post("/slow-exchanges", response_model=SlowExchangeResponse)
 async def create_slow_exchange(
     request: SlowExchangeCreate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Create a slow exchange"""
@@ -258,29 +280,14 @@ async def create_slow_exchange(
         deadline_days=request.deadline_days,
     )
 
-    return SlowExchangeResponse(
-        id=exchange.id,
-        proposal_id=exchange.proposal_id,
-        offerer_id=exchange.offerer_id,
-        requester_id=exchange.requester_id,
-        what=exchange.what,
-        category=exchange.category,
-        expected_duration_days=exchange.expected_duration_days,
-        deadline=exchange.deadline.isoformat() if exchange.deadline else None,
-        status=exchange.status.value,
-        last_contact_at=(
-            exchange.last_contact_at.isoformat() if exchange.last_contact_at else None
-        ),
-        check_ins_count=exchange.check_ins_count,
-        created_at=exchange.created_at.isoformat(),
-    )
+    return _slow_exchange_response(exchange)
 
 
 @router.patch("/slow-exchanges/{exchange_id}", response_model=dict)
 async def update_slow_exchange(
     exchange_id: str,
     request: SlowExchangeUpdate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Update a slow exchange"""
@@ -296,29 +303,48 @@ async def update_slow_exchange(
 @router.get("/slow-exchanges", response_model=List[SlowExchangeResponse])
 async def get_slow_exchanges(
     status: Optional[str] = None,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Get user's slow exchanges"""
-    exchanges = await service.get_user_slow_exchanges(current_user["id"], status)
+    exchanges = await service.get_user_slow_exchanges(current_user.id, status)
 
-    return [
-        SlowExchangeResponse(
-            id=e.id,
-            proposal_id=e.proposal_id,
-            offerer_id=e.offerer_id,
-            requester_id=e.requester_id,
-            what=e.what,
-            category=e.category,
-            expected_duration_days=e.expected_duration_days,
-            deadline=e.deadline.isoformat() if e.deadline else None,
-            status=e.status.value,
-            last_contact_at=e.last_contact_at.isoformat() if e.last_contact_at else None,
-            check_ins_count=e.check_ins_count,
-            created_at=e.created_at.isoformat(),
+    return [_slow_exchange_response(e) for e in exchanges]
+
+
+@router.get(
+    "/slow-exchanges/check-ins", response_model=List[SlowExchangeResponse]
+)
+async def get_slow_exchanges_check_ins(
+    days_since_contact: int = 7,
+    current_user: User = Depends(require_auth),
+    service: TemporalJusticeService = Depends(get_service),
+):
+    """Get the current user's slow exchanges that need a check-in"""
+    exchanges = await service.get_slow_exchanges_needing_check_in(
+        days_since_contact=days_since_contact, user_id=current_user.id
+    )
+
+    return [_slow_exchange_response(e) for e in exchanges]
+
+
+@router.get("/slow-exchanges/{exchange_id}/coordination-suggestions")
+async def get_coordination_suggestions(
+    exchange_id: str,
+    current_user: User = Depends(require_auth),
+    service: TemporalJusticeService = Depends(get_service),
+):
+    """Get suggested coordination times based on both parties' availability"""
+    exchange = await service.get_slow_exchange(exchange_id)
+    if exchange is None:
+        raise HTTPException(status_code=404, detail="Slow exchange not found")
+    if current_user.id not in (exchange.offerer_id, exchange.requester_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Only parties to the exchange can view coordination suggestions",
         )
-        for e in exchanges
-    ]
+
+    return await service.get_coordination_suggestions(exchange_id)
 
 
 # Time Contributions
@@ -327,12 +353,12 @@ async def get_slow_exchanges(
 @router.post("/time-contributions", response_model=TimeContributionResponse)
 async def record_time_contribution(
     request: TimeContributionCreate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Record a time contribution"""
     contribution = await service.record_contribution(
-        user_id=current_user["id"],
+        user_id=current_user.id,
         contribution_type=request.contribution_type,
         description=request.description,
         hours_contributed=request.hours_contributed,
@@ -355,11 +381,11 @@ async def record_time_contribution(
 @router.post("/time-contributions/{contribution_id}/acknowledge", response_model=dict)
 async def acknowledge_time_contribution(
     contribution_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Acknowledge someone's time contribution"""
-    await service.acknowledge_contribution(contribution_id, current_user["id"])
+    await service.acknowledge_contribution(contribution_id, current_user.id)
 
     return {"success": True, "contribution_id": contribution_id}
 
@@ -370,13 +396,13 @@ async def acknowledge_time_contribution(
 @router.post("/chunk-offers", response_model=ChunkOfferResponse)
 async def create_chunk_offer(
     request: ChunkOfferCreate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Create a chunk offer"""
     chunk = await service.create_chunk_offer(
         proposal_id=request.proposal_id,
-        user_id=current_user["id"],
+        user_id=current_user.id,
         availability_window_id=request.availability_window_id,
         what_offered=request.what_offered,
         category=request.category,
@@ -422,11 +448,11 @@ async def get_chunk_offers(
 @router.post("/chunk-offers/{chunk_id}/claim", response_model=ChunkOfferResponse)
 async def claim_chunk_offer(
     chunk_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Claim a chunk offer"""
-    chunk = await service.claim_chunk_offer(chunk_id, current_user["id"])
+    chunk = await service.claim_chunk_offer(chunk_id, current_user.id)
 
     return ChunkOfferResponse(
         id=chunk.id,
@@ -473,13 +499,13 @@ async def get_temporal_justice_metrics(
 @router.post("/async-vote", response_model=dict)
 async def record_async_vote(
     request: AsyncVoteCreate,
-    current_user: dict = Depends(get_current_user),
+    current_user: User = Depends(require_auth),
     service: TemporalJusticeService = Depends(get_service),
 ):
     """Record an async vote on a proposal"""
     vote = await service.record_vote(
         proposal_id=request.proposal_id,
-        user_id=current_user["id"],
+        user_id=current_user.id,
         vote=request.vote,
         voting_notes=request.voting_notes,
     )
