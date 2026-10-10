@@ -8,3 +8,8 @@
 PRAGMA foreign_keys = ON;
 
 ALTER TABLE users ADD COLUMN pin_hash TEXT;
+
+-- Consecutive wrong-PIN count. After MAX_PIN_ATTEMPTS failures every session
+-- for the user is revoked (full re-login), so a 4-digit PIN cannot be
+-- brute-forced through a stolen unlocked session.
+ALTER TABLE users ADD COLUMN pin_failed_attempts INTEGER NOT NULL DEFAULT 0;

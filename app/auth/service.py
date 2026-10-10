@@ -203,15 +203,20 @@ class AuthService:
 
         return True
 
+    MAX_PIN_ATTEMPTS = 5
+
     async def verify_pin(self, user_id: str, pin: str) -> Optional[bool]:
         """Check a PIN against the user's stored hash.
 
-        Returns None if the user has no PIN set, else True/False.
+        Returns None if the user has no PIN set, else True/False. After
+        MAX_PIN_ATTEMPTS consecutive failures all of the user's sessions are
+        revoked, so the caller's token stops working and a full login is
+        required — a short PIN cannot be brute-forced through one session.
         """
         db = await get_db()
 
         cursor = await db.execute(
-            "SELECT pin_hash FROM users WHERE id = ?",
+            "SELECT pin_hash, pin_failed_attempts FROM users WHERE id = ?",
             (user_id,)
         )
         row = await cursor.fetchone()
@@ -219,7 +224,18 @@ class AuthService:
         if not row or not row[0]:
             return None
 
-        return verify_stored_pin(row[0], pin)
+        if verify_stored_pin(row[0], pin):
+            await db.execute("UPDATE users SET pin_failed_attempts = 0 WHERE id = ?", (user_id,))
+            await db.commit()
+            return True
+
+        failures = (row[1] or 0) + 1
+        if failures >= self.MAX_PIN_ATTEMPTS:
+            await db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            failures = 0
+        await db.execute("UPDATE users SET pin_failed_attempts = ? WHERE id = ?", (failures, user_id))
+        await db.commit()
+        return False
 
     async def has_pin(self, user_id: str) -> bool:
         """Whether the user has set a PIN (for UI hints)."""

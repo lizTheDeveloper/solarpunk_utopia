@@ -178,3 +178,31 @@ def test_set_pin_rejects_invalid_format(client):
             "/auth/set-pin", json={"pin": bad}, headers=_headers(token, csrf)
         )
         assert resp.status_code == 422, f"pin={bad!r}: {resp.status_code} {resp.text}"
+
+
+def test_pin_cannot_be_brute_forced_through_one_session(client):
+    """After 5 wrong PINs the session is revoked: further guesses (even the right PIN) need a full login."""
+    token = _register(client, "brute")
+    csrf = _csrf(client)
+    assert client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf)).status_code == 200
+
+    for guess in ("0000", "1111", "2222", "3333"):
+        assert client.post("/auth/verify-pin", json={"pin": guess}, headers=_headers(token, csrf)).status_code == 401
+    # 5th wrong guess trips the lockout
+    client.post("/auth/verify-pin", json={"pin": "5555"}, headers=_headers(token, csrf))
+
+    after = client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(token, csrf))
+    assert after.status_code == 401, "the session must be dead after too many wrong PINs"
+    assert client.get("/auth/me", headers=_headers(token, csrf)).status_code == 401
+
+
+def test_correct_pin_resets_the_failure_count(client):
+    token = _register(client, "forgetful")
+    csrf = _csrf(client)
+    client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf))
+    for _ in range(4):
+        client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
+    assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(token, csrf)).status_code == 200
+    for _ in range(4):
+        client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
+    assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(token, csrf)).status_code == 200
