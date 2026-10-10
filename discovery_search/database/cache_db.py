@@ -49,8 +49,8 @@ class IndexCacheDB:
             INSERT OR REPLACE INTO cached_indexes (
                 index_type, node_id, node_public_key, bundle_id,
                 index_data, generated_at, expires_at, cached_at,
-                entry_count, size_bytes, version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                last_accessed_at, entry_count, size_bytes, version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             index_type.value,
             node_id,
@@ -59,6 +59,7 @@ class IndexCacheDB:
             json.dumps(index_data),
             generated_at.isoformat(),
             expires_at.isoformat(),
+            now.isoformat(),
             now.isoformat(),
             entry_count,
             size_bytes,
@@ -103,6 +104,15 @@ class IndexCacheDB:
 
         index_data = json.loads(row["index_data"])
         index_data["cached_at"] = row["cached_at"]
+
+        # Record access for LRU eviction ordering
+        now = datetime.now(timezone.utc)
+        await db.execute("""
+            UPDATE cached_indexes
+            SET last_accessed_at = ?
+            WHERE node_id = ? AND index_type = ?
+        """, (now.isoformat(), node_id, index_type.value))
+        await db.commit()
 
         return index_data
 
@@ -168,6 +178,46 @@ class IndexCacheDB:
         await db.commit()
 
         return cursor.rowcount
+
+    @staticmethod
+    async def evict_lru(bytes_to_free: int) -> int:
+        """
+        Evict least-recently-accessed indexes until at least
+        bytes_to_free bytes have been freed.
+
+        Used for cache budget enforcement when stale-index eviction
+        is not enough (e.g. the cache is full of fresh indexes).
+
+        Returns:
+            Number of indexes evicted
+        """
+        if bytes_to_free <= 0:
+            return 0
+
+        db = await get_discovery_db()
+
+        cursor = await db.execute("""
+            SELECT id, size_bytes
+            FROM cached_indexes
+            ORDER BY COALESCE(last_accessed_at, cached_at) ASC, id ASC
+        """)
+        rows = await cursor.fetchall()
+
+        freed = 0
+        evicted = 0
+        for row in rows:
+            if freed >= bytes_to_free:
+                break
+            await db.execute(
+                "DELETE FROM cached_indexes WHERE id = ?", (row["id"],)
+            )
+            freed += row["size_bytes"] or 0
+            evicted += 1
+
+        if evicted:
+            await db.commit()
+
+        return evicted
 
     @staticmethod
     async def get_cache_stats() -> Dict[str, Any]:

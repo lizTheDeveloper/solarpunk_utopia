@@ -120,7 +120,7 @@ class ResponseBuilder:
             db = await get_discovery_db()
 
             await db.execute("""
-                INSERT INTO response_tracking (
+                INSERT OR IGNORE INTO response_tracking (
                     response_id, query_id, responder_node_id,
                     response_data, created_at, received_at,
                     result_count, local_results, cached_results
@@ -141,6 +141,61 @@ class ResponseBuilder:
 
         except Exception as e:
             logger.error(f"Error recording response: {e}")
+
+    async def store_received_response(self, response: SearchResponse) -> bool:
+        """
+        Store a response received from a remote node (DTN inbox).
+
+        This is the query-initiator side: responses for our own queries
+        arrive as bundles and must be persisted so the requester can
+        retrieve them via get_query_responses.
+
+        Args:
+            response: Parsed response from an incoming bundle
+
+        Returns:
+            True if the response was newly stored, False if a response
+            with the same response_id was already stored (duplicate).
+        """
+        db = await get_discovery_db()
+
+        cursor = await db.execute("""
+            INSERT OR IGNORE INTO response_tracking (
+                response_id, query_id, responder_node_id,
+                response_data, created_at, received_at,
+                result_count, local_results, cached_results
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            response.response_id,
+            response.query_id,
+            response.responder_node_id,
+            json.dumps(response.to_payload()),
+            response.created_at.isoformat(),
+            datetime.now(timezone.utc).isoformat(),
+            response.total_results,
+            response.local_results,
+            response.cached_results,
+        ))
+
+        await db.commit()
+
+        inserted = cursor.rowcount > 0
+
+        if inserted:
+            await self._update_query_history(response.query_id, response.total_results)
+            logger.info(
+                f"Stored received response {response.response_id} "
+                f"for query {response.query_id} "
+                f"from {response.responder_node_id} "
+                f"({response.total_results} results)"
+            )
+        else:
+            logger.debug(
+                f"Duplicate response {response.response_id} "
+                f"for query {response.query_id} ignored"
+            )
+
+        return inserted
 
     async def _update_query_history(self, query_id: str, result_count: int):
         """Update query history with response"""
@@ -168,68 +223,70 @@ class ResponseBuilder:
 
         Returns:
             List of response data
+
+        Raises:
+            sqlite3.OperationalError (or other DB errors) if the
+            database is unavailable; callers (API layer) translate
+            these into HTTP 500.
         """
-        try:
-            db = await get_discovery_db()
+        db = await get_discovery_db()
 
-            cursor = await db.execute("""
-                SELECT response_data, created_at, result_count,
-                       local_results, cached_results, responder_node_id
-                FROM response_tracking
-                WHERE query_id = ?
-                ORDER BY created_at ASC
-            """, (query_id,))
+        cursor = await db.execute("""
+            SELECT response_data, created_at, result_count,
+                   local_results, cached_results, responder_node_id
+            FROM response_tracking
+            WHERE query_id = ?
+            ORDER BY created_at ASC
+        """, (query_id,))
 
-            rows = await cursor.fetchall()
+        rows = await cursor.fetchall()
 
-            responses = []
-            for row in rows:
-                response_data = json.loads(row["response_data"])
-                response_data["db_created_at"] = row["created_at"]
-                response_data["result_count"] = row["result_count"]
-                responses.append(response_data)
+        responses = []
+        for row in rows:
+            response_data = json.loads(row["response_data"])
+            response_data["db_created_at"] = row["created_at"]
+            response_data["result_count"] = row["result_count"]
+            responses.append(response_data)
 
-            return responses
-
-        except Exception as e:
-            logger.error(f"Error getting query responses: {e}")
-            return []
+        return responses
 
     async def get_response_stats(self) -> dict:
-        """Get statistics about responses"""
-        try:
-            db = await get_discovery_db()
+        """
+        Get statistics about responses.
 
-            # Total responses
-            cursor = await db.execute("""
-                SELECT COUNT(*) as total_responses,
-                       SUM(result_count) as total_results,
-                       SUM(local_results) as total_local,
-                       SUM(cached_results) as total_cached
-                FROM response_tracking
-            """)
+        Raises:
+            sqlite3.OperationalError (or other DB errors) if the
+            database is unavailable; callers (API layer) translate
+            these into HTTP 500.
+        """
+        db = await get_discovery_db()
 
-            row = await cursor.fetchone()
+        # Total responses
+        cursor = await db.execute("""
+            SELECT COUNT(*) as total_responses,
+                   SUM(result_count) as total_results,
+                   SUM(local_results) as total_local,
+                   SUM(cached_results) as total_cached
+            FROM response_tracking
+        """)
 
-            stats = {
-                "total_responses": row["total_responses"] or 0,
-                "total_results": row["total_results"] or 0,
-                "total_local_results": row["total_local"] or 0,
-                "total_cached_results": row["total_cached"] or 0,
-            }
+        row = await cursor.fetchone()
 
-            # Recent responses
-            cursor = await db.execute("""
-                SELECT COUNT(*) as recent_count
-                FROM response_tracking
-                WHERE created_at > datetime('now', '-24 hours')
-            """)
+        stats = {
+            "total_responses": row["total_responses"] or 0,
+            "total_results": row["total_results"] or 0,
+            "total_local_results": row["total_local"] or 0,
+            "total_cached_results": row["total_cached"] or 0,
+        }
 
-            row = await cursor.fetchone()
-            stats["responses_last_24h"] = row["recent_count"] or 0
+        # Recent responses
+        cursor = await db.execute("""
+            SELECT COUNT(*) as recent_count
+            FROM response_tracking
+            WHERE created_at > datetime('now', '-24 hours')
+        """)
 
-            return stats
+        row = await cursor.fetchone()
+        stats["responses_last_24h"] = row["recent_count"] or 0
 
-        except Exception as e:
-            logger.error(f"Error getting response stats: {e}")
-            return {}
+        return stats
