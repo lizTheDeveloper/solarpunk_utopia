@@ -208,10 +208,13 @@ class AuthService:
     async def verify_pin(self, user_id: str, pin: str) -> Optional[bool]:
         """Check a PIN against the user's stored hash.
 
-        Returns None if the user has no PIN set, else True/False. After
-        MAX_PIN_ATTEMPTS consecutive failures all of the user's sessions are
-        revoked, so the caller's token stops working and a full login is
-        required — a short PIN cannot be brute-forced through one session.
+        Returns None if the user has no PIN set, else True/False.
+
+        Lockout: failures are counted atomically (so parallel guesses cannot
+        share one count). On the MAX_PIN_ATTEMPTS-th consecutive failure all
+        of the user's sessions are revoked, and the PIN stays locked — every
+        later attempt fails without being checked — until a full login
+        resets the count (see login()).
         """
         db = await get_db()
 
@@ -223,19 +226,34 @@ class AuthService:
 
         if not row or not row[0]:
             return None
+        if (row[1] or 0) >= self.MAX_PIN_ATTEMPTS:
+            return False
 
         if verify_stored_pin(row[0], pin):
-            await db.execute("UPDATE users SET pin_failed_attempts = 0 WHERE id = ?", (user_id,))
+            await db.execute(
+                "UPDATE users SET pin_failed_attempts = 0 "
+                "WHERE id = ? AND pin_failed_attempts < ?",
+                (user_id, self.MAX_PIN_ATTEMPTS),
+            )
             await db.commit()
             return True
 
-        failures = (row[1] or 0) + 1
+        cursor = await db.execute(
+            "UPDATE users SET pin_failed_attempts = pin_failed_attempts + 1 "
+            "WHERE id = ? RETURNING pin_failed_attempts",
+            (user_id,)
+        )
+        failures = (await cursor.fetchone())[0]
         if failures >= self.MAX_PIN_ATTEMPTS:
             await db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
-            failures = 0
-        await db.execute("UPDATE users SET pin_failed_attempts = ? WHERE id = ?", (failures, user_id))
         await db.commit()
         return False
+
+    async def reset_pin_lockout(self, user_id: str) -> None:
+        """Called after a full login: the person proved who they are again."""
+        db = await get_db()
+        await db.execute("UPDATE users SET pin_failed_attempts = 0 WHERE id = ?", (user_id,))
+        await db.commit()
 
     async def has_pin(self, user_id: str) -> bool:
         """Whether the user has set a PIN (for UI hints)."""

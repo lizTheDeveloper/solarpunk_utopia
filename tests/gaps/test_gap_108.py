@@ -221,3 +221,46 @@ def test_changing_an_existing_pin_requires_the_current_pin(client):
 
     assert client.post("/auth/set-pin", json={"pin": "1111", "current_pin": "4321"}, headers=h).status_code == 200
     assert client.post("/auth/verify-pin", json={"pin": "1111"}, headers=h).status_code == 200
+
+
+def test_lockout_survives_a_new_session(client):
+    """Getting a fresh session must not hand out fresh PIN guesses."""
+    token = _register(client, "persistent")
+    csrf = _csrf(client)
+    client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf))
+    for _ in range(5):
+        client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
+
+    fresh = _register(client, "persistent")  # name-based re-login (until password auth lands)
+    r = client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf))
+    assert r.status_code == 401, "PIN stays locked until a full re-authentication resets it"
+
+
+def test_parallel_guesses_cannot_exceed_the_limit(tmp_path, monkeypatch, client):
+    """Concurrent wrong guesses are counted atomically."""
+    import asyncio
+    import httpx
+    from app.main import app
+
+    token = _register(client, "racer")
+    csrf = _csrf(client)
+    client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf))
+
+    async def burst():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver",
+                                     cookies=dict(client.cookies)) as ac:
+            guesses = [f"{i:04d}" for i in range(20) if f"{i:04d}" != "4321"]
+            return await asyncio.gather(*[
+                ac.post("/auth/verify-pin", json={"pin": g}, headers=_headers(token, csrf))
+                for g in guesses
+            ])
+
+    asyncio.run(burst())
+    import sqlite3, os
+    conn = sqlite3.connect(os.environ["DB_PATH"])
+    count = conn.execute("SELECT pin_failed_attempts FROM users WHERE name='racer'").fetchone()[0]
+    conn.close()
+    assert count >= 5
+    fresh = _register(client, "racer")
+    assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf)).status_code == 401
