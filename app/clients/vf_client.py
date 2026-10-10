@@ -3,28 +3,59 @@ ValueFlows Database Client
 
 Provides a clean interface for agents to query the ValueFlows database.
 Handles connection management and repository instantiation.
+
+The ValueFlows node keeps its own top-level ``app`` package under
+``valueflows_node/``.  The root of this repository has a different
+top-level ``app`` package (the one this client lives in), and Python
+can only bind one module to a top-level name at a time.  A sys.path
+trick cannot rebind the root ``app`` package once it is imported (which
+is always the case for agents), so this module registers the node's
+``app`` tree under the distinct name ``vfnode_app`` instead.  All
+relative imports inside the node keep working unchanged.
 """
 
+import importlib.machinery
+import importlib.util
+import os
 import sqlite3
 import logging
+import sys
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-# Import VF repositories
-import sys
-vf_path = Path(__file__).parent.parent.parent / "valueflows_node"
-sys.path.insert(0, str(vf_path))
+_VFNODE_PACKAGE = "vfnode_app"
 
-from app.database import get_database
-from app.repositories.vf.listing_repo import ListingRepository
-from app.repositories.vf.agent_repo import AgentRepository
-from app.repositories.vf.location_repo import LocationRepository
-from app.repositories.vf.resource_spec_repo import ResourceSpecRepository
-from app.models.vf.listing import Listing, ListingType
-from app.models.vf.resource_spec import ResourceCategory
+
+def _load_vfnode_package() -> None:
+    """Register valueflows_node/app in sys.modules as ``vfnode_app``.
+
+    The node's ``app`` directory has no ``__init__.py`` (namespace
+    package), so the package module is created manually with its
+    ``__path__`` pointed at the node tree.  Submodules are then imported
+    by the normal machinery as ``vfnode_app.<submodule>``.
+    """
+    if _VFNODE_PACKAGE in sys.modules:
+        return
+    vf_root = str(Path(__file__).resolve().parent.parent.parent / "valueflows_node" / "app")
+    spec = importlib.machinery.ModuleSpec(_VFNODE_PACKAGE, loader=None, is_package=True)
+    spec.submodule_search_locations = [vf_root]
+    module = importlib.util.module_from_spec(spec)
+    module.__path__ = [vf_root]
+    sys.modules[_VFNODE_PACKAGE] = module
+
+
+_load_vfnode_package()
+
+from vfnode_app.database import get_database  # noqa: E402,F401
+from vfnode_app.repositories.vf.listing_repo import ListingRepository  # noqa: E402
+from vfnode_app.repositories.vf.agent_repo import AgentRepository  # noqa: E402
+from vfnode_app.repositories.vf.location_repo import LocationRepository  # noqa: E402
+from vfnode_app.repositories.vf.resource_spec_repo import ResourceSpecRepository  # noqa: E402
+from vfnode_app.models.vf.listing import Listing, ListingType  # noqa: E402,F401
+from vfnode_app.models.vf.resource_spec import ResourceCategory  # noqa: E402
 
 
 class VFClient:
@@ -40,11 +71,16 @@ class VFClient:
         Initialize VF client.
 
         Args:
-            db_path: Optional path to ValueFlows database
+            db_path: Optional path to ValueFlows database.  When omitted,
+                the DATABASE_PATH environment variable is used (the
+                convention the rest of the app uses for the VF database,
+                e.g. trust_middleware, vouch, attestation), falling back
+                to valueflows_node/app/database/valueflows.db.
         """
         if db_path is None:
-            # Default to valueflows_node/app/database/valueflows.db
-            db_path = str(Path(__file__).parent.parent.parent / "valueflows_node" / "app" / "database" / "valueflows.db")
+            db_path = os.environ.get("DATABASE_PATH") or str(
+                Path(__file__).parent.parent.parent / "valueflows_node" / "app" / "database" / "valueflows.db"
+            )
 
         self.db_path = db_path
         self.conn: Optional[sqlite3.Connection] = None
@@ -426,6 +462,141 @@ class VFClient:
                 "plan_id": row_dict.get("plan_id"),
                 "exchange_id": row_dict.get("exchange_id"),
                 "note": row_dict.get("note"),
+                "created_at": row_dict.get("created_at"),
+            })
+
+        return results
+
+    async def get_matches(
+        self,
+        status: Optional[str] = None,
+        limit: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Get matches between offers and needs.
+
+        Args:
+            status: Filter by status (suggested, accepted, rejected, expired)
+            limit: Maximum results
+
+        Returns:
+            List of match dictionaries with denormalized data
+        """
+        self.connect()
+
+        query = """
+            SELECT m.*, lo.title AS offer_title, ln.title AS need_title
+            FROM matches m
+            LEFT JOIN listings lo ON m.offer_id = lo.id
+            LEFT JOIN listings ln ON m.need_id = ln.id
+            WHERE 1=1
+        """
+        params: List[Any] = []
+
+        if status:
+            query += " AND m.status = ?"
+            params.append(status)
+
+        query += " ORDER BY m.created_at DESC"
+
+        if limit:
+            query += f" LIMIT {limit}"
+
+        cursor = self.conn.cursor()
+        rows = cursor.execute(query, tuple(params)).fetchall()
+
+        results = []
+        for row in rows:
+            row_dict = dict(row)
+            provider = self._get_agent(row_dict["provider_id"])
+            receiver = self._get_agent(row_dict["receiver_id"])
+
+            results.append({
+                "id": row_dict["id"],
+                "offer_id": row_dict["offer_id"],
+                "need_id": row_dict["need_id"],
+                "provider_id": row_dict["provider_id"],
+                "provider_name": provider.get("name") if provider else "Unknown",
+                "receiver_id": row_dict["receiver_id"],
+                "receiver_name": receiver.get("name") if receiver else "Unknown",
+                "status": row_dict["status"],
+                "match_score": row_dict.get("match_score"),
+                "match_reason": row_dict.get("match_reason"),
+                "proposed_quantity": row_dict.get("proposed_quantity"),
+                "proposed_unit": row_dict.get("proposed_unit"),
+                "offer_title": row_dict.get("offer_title"),
+                "need_title": row_dict.get("need_title"),
+                "created_at": row_dict.get("created_at"),
+            })
+
+        return results
+
+    async def get_exchanges(
+        self,
+        status: Optional[str] = None,
+        provider_id: Optional[str] = None,
+        limit: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Get exchanges (scheduled resource transfers between agents).
+
+        Args:
+            status: Filter by status (planned, in_progress, completed, cancelled)
+            provider_id: Filter by providing agent
+            limit: Maximum results
+
+        Returns:
+            List of exchange dictionaries with denormalized data
+        """
+        self.connect()
+
+        query = """
+            SELECT e.*, rs.name AS resource_name, loc.name AS location_name
+            FROM exchanges e
+            LEFT JOIN resource_specs rs ON e.resource_spec_id = rs.id
+            LEFT JOIN locations loc ON e.location_id = loc.id
+            WHERE 1=1
+        """
+        params: List[Any] = []
+
+        if status:
+            query += " AND e.status = ?"
+            params.append(status)
+
+        if provider_id:
+            query += " AND e.provider_id = ?"
+            params.append(provider_id)
+
+        query += " ORDER BY e.created_at DESC"
+
+        if limit:
+            query += f" LIMIT {limit}"
+
+        cursor = self.conn.cursor()
+        rows = cursor.execute(query, tuple(params)).fetchall()
+
+        results = []
+        for row in rows:
+            row_dict = dict(row)
+            provider = self._get_agent(row_dict["provider_id"])
+            receiver = self._get_agent(row_dict["receiver_id"])
+
+            results.append({
+                "id": row_dict["id"],
+                "match_id": row_dict.get("match_id"),
+                "provider_id": row_dict["provider_id"],
+                "provider_name": provider.get("name") if provider else "Unknown",
+                "receiver_id": row_dict["receiver_id"],
+                "receiver_name": receiver.get("name") if receiver else "Unknown",
+                "resource_spec_id": row_dict["resource_spec_id"],
+                "resource": row_dict.get("resource_name"),
+                "quantity": row_dict["quantity"],
+                "unit": row_dict["unit"],
+                "location_id": row_dict.get("location_id"),
+                "location": row_dict.get("location_name"),
+                "scheduled_start": row_dict.get("scheduled_start"),
+                "scheduled_end": row_dict.get("scheduled_end"),
+                "status": row_dict["status"],
                 "created_at": row_dict.get("created_at"),
             })
 
