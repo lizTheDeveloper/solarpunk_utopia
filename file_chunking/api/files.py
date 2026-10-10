@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from ..models import FileManifest
 from ..database import ManifestRepository, ChunkRepository
 from ..services import (
+    ChunkPublishError,
     ChunkingService, ChunkStorageService,
     ChunkPublisherService
 )
@@ -179,11 +180,20 @@ async def upload_file(
             bundle_service = BundleService(crypto_service)
             chunk_publisher = ChunkPublisherService(bundle_service, chunk_storage)
 
-            # Publish manifest
-            manifest_bundle_id = await chunk_publisher.publish_manifest(manifest)
+            try:
+                # Publish manifest
+                manifest_bundle_id = await chunk_publisher.publish_manifest(manifest)
 
-            # Publish all chunks
-            chunk_bundle_ids = await chunk_publisher.publish_all_chunks(manifest.fileHash)
+                # Publish all chunks
+                chunk_bundle_ids = await chunk_publisher.publish_all_chunks(manifest.fileHash)
+            except ChunkPublishError as e:
+                # The file is stored locally, but callers must not believe
+                # it is on the mesh when publish failed
+                logger.error(f"Upload stored but publish failed for {manifest.fileHash}: {e}")
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"File stored locally, but publish to mesh failed: {e}"
+                )
 
         logger.info(f"Uploaded file {manifest.fileName} ({manifest.fileHash})")
 

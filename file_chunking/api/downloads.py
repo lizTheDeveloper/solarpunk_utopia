@@ -166,8 +166,7 @@ async def list_downloads(active_only: bool = True, limit: int = 100):
         if active_only:
             downloads = await DownloadRepository.get_active_downloads(limit)
         else:
-            # TODO: Implement list all downloads
-            downloads = await DownloadRepository.get_active_downloads(limit)
+            downloads = await DownloadRepository.get_all_downloads(limit)
 
         responses = []
 

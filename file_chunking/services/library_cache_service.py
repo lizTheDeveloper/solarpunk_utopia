@@ -11,7 +11,7 @@ from typing import List, Optional, Tuple
 from ..database import ManifestRepository, ChunkRepository
 from ..database.schema import get_db
 from .chunk_storage_service import ChunkStorageService
-from .chunk_publisher_service import ChunkPublisherService
+from .chunk_publisher_service import ChunkPublisherService, ChunkPublishError
 from .hashing_service import HashingService
 
 logger = logging.getLogger(__name__)
@@ -192,16 +192,20 @@ class LibraryCacheService:
             for cached_file in cached_files:
                 file_hash = cached_file['file_hash']
 
-                # Publish manifest
-                manifest_bundle_id = await self.chunk_publisher.republish_manifest(file_hash)
+                try:
+                    # Publish manifest
+                    manifest_bundle_id = await self.chunk_publisher.republish_manifest(file_hash)
 
-                if manifest_bundle_id:
-                    # Publish all chunks
-                    chunk_bundle_ids = await self.chunk_publisher.publish_all_chunks(file_hash)
+                    if manifest_bundle_id:
+                        # Publish all chunks
+                        chunk_bundle_ids = await self.chunk_publisher.publish_all_chunks(file_hash)
 
-                    if chunk_bundle_ids:
-                        published_count += 1
-                        logger.info(f"Pre-published {cached_file['file_name']} ({len(chunk_bundle_ids)} chunks)")
+                        if chunk_bundle_ids:
+                            published_count += 1
+                            logger.info(f"Pre-published {cached_file['file_name']} ({len(chunk_bundle_ids)} chunks)")
+                except ChunkPublishError as e:
+                    # Failed files are not counted as published
+                    logger.error(f"Pre-publish failed for {cached_file['file_name']}: {e}")
 
             logger.info(f"Pre-published {published_count} cached files")
             return published_count
@@ -233,7 +237,7 @@ class LibraryCacheService:
 
             # Get current access count
             cursor = await db.execute("""
-                SELECT access_count, file_size FROM library_cache WHERE file_hash = ?
+                SELECT access_count, file_size, tags FROM library_cache WHERE file_hash = ?
             """, (file_hash,))
 
             row = await cursor.fetchone()
@@ -242,10 +246,10 @@ class LibraryCacheService:
 
             access_count = row[0] + 1
             file_size = row[1]
+            tags = [t for t in (row[2] or "").split(",") if t]
 
-            # Calculate new priority score
-            # TODO: Get tags from manifest
-            priority_score = self._calculate_priority_score(file_size, access_count, [])
+            # Calculate new priority score (tag boost must survive re-access)
+            priority_score = self._calculate_priority_score(file_size, access_count, tags)
 
             # Update
             await db.execute("""
