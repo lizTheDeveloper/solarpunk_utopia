@@ -130,8 +130,7 @@ async def discover_resources(
     viewer_lat, viewer_lon = _agent_location(agent_repo, location_repo, user_id)
 
     # Filter to only visible resources
-    # Each entry is (result, distance_km) - distance is None when unknown
-    visible_results: List[tuple] = []
+    visible_results: List[DiscoveryResult] = []
 
     for listing in all_listings:
         # Don't show your own listings in discovery; anonymous gifts have
@@ -189,20 +188,17 @@ async def discover_resources(
             )
 
         visible_results.append(
-            (
-                DiscoveryResult(
-                    listing=listing,
-                    trust_score=trust_score,
-                    is_cross_community=is_cross_community,
-                ),
-                distance_km,
+            DiscoveryResult(
+                listing=listing,
+                distance_km=distance_km,
+                trust_score=trust_score,
+                is_cross_community=is_cross_community,
             )
         )
 
     # Apply trust filter
     visible_results = [
-        (result, distance_km)
-        for result, distance_km in visible_results
+        result for result in visible_results
         if (result.trust_score or 0) >= min_trust
     ]
 
@@ -211,12 +207,11 @@ async def discover_resources(
     # fake distance.
     if max_distance_km is not None:
         visible_results = [
-            (result, distance_km)
-            for result, distance_km in visible_results
-            if distance_km is None or distance_km <= max_distance_km
+            result for result in visible_results
+            if result.distance_km is None or result.distance_km <= max_distance_km
         ]
 
-    return [result for result, _distance_km in visible_results]
+    return visible_results
 
 
 @router.get("/preferences/{user_id}", response_model=SharingPreference)
