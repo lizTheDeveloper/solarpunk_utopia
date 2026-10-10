@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { RestModeToggle } from '../components/RestModeToggle';
 import { UserStatusBadge } from '../components/UserStatusBadge';
+import { PinSettings } from '../components/PinSettings';
 
 export const ProfilePage: React.FC = () => {
   const { user } = useAuth();
@@ -112,6 +113,9 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Device PIN (GAP-108: auto-lock re-authentication) */}
+      {user && <PinSettings />}
 
       {/* Rest Mode Settings */}
       <RestModeToggle

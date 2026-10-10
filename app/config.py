@@ -66,6 +66,10 @@ class Settings(BaseSettings):
         default=None,
         description="Admin API key for protected endpoints"
     )
+    cookie_secure: bool = Field(
+        default=False,
+        description="Set the Secure attribute on auth cookies; enable in production behind HTTPS (COOKIE_SECURE=true)"
+    )
 
     # LLM configuration (for agents)
     llm_backend: str = Field(default="ollama", description="LLM backend")

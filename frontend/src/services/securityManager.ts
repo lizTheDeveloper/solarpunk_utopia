@@ -1,152 +1,163 @@
 /**
- * Security Manager - Auto-lock and security features (GAP-108)
+ * Security Manager - Auto-lock and PIN re-authentication (GAP-108, SAFETY-05)
  *
- * Features:
- * - Auto-lock after 2 minutes of inactivity
- * - PIN verification for sensitive actions
- * - Activity tracking
+ * - Auto-locks the app after 120 seconds of inactivity (FRAUD_ABUSE_SAFETY.md)
+ * - Unlocking requires the user's PIN, verified server-side (POST /auth/verify-pin)
+ * - Sensitive actions are blocked while the app is locked
+ *
+ * The manager only auto-locks once the user has a PIN on file: locking a
+ * device whose user has no PIN would lock the user out with no way to get
+ * back in, which is worse than staying unlocked.
  */
 
-const INACTIVITY_TIMEOUT_MS = 120_000; // 2 minutes
-const ACTIVITY_CHECK_INTERVAL_MS = 10_000; // Check every 10 seconds
+import axios from 'axios';
 
-// Actions that require PIN verification
-const SENSITIVE_ACTIONS = [
-  "send_message",
-  "create_offer",
-  "create_need",
-  "view_sanctuary",
-  "vouch_for",
-  "create_sanctuary",
-  "broadcast_message",
-  "revoke_vouch",
+const INACTIVITY_TIMEOUT_MS = 120_000; // 2 minutes (FRAUD_ABUSE_SAFETY.md)
+const ACTIVITY_CHECK_INTERVAL_MS = 5_000; // Check every 5 seconds
+
+// Actions that require PIN re-authentication while the app is locked
+export const SENSITIVE_ACTIONS = [
+  'send_message',
+  'create_offer',
+  'create_need',
+  'view_sanctuary',
+  'vouch_for',
+  'create_sanctuary',
+  'broadcast_message',
+  'revoke_vouch',
 ];
+
+export type LockStateListener = () => void;
 
 export class SecurityManager {
   private lastActivity: number;
   private locked: boolean;
-  private lockTimeout: NodeJS.Timeout | null;
-  private activityListeners: (() => void)[];
+  private running: boolean;
+  private pinConfigured: boolean;
+  private lockTimeout: ReturnType<typeof setInterval> | null;
+  private lockStateListeners: LockStateListener[];
+  private activityHandler: () => void;
+  private activityEvents: string[];
 
   constructor() {
     this.lastActivity = Date.now();
     this.locked = false;
+    this.running = false;
+    this.pinConfigured = false;
     this.lockTimeout = null;
-    this.activityListeners = [];
-    this.initialize();
+    this.lockStateListeners = [];
+    this.activityEvents = ['click', 'keypress', 'scroll', 'touchstart', 'mousemove'];
+    this.activityHandler = () => this.recordActivity();
   }
 
-  private initialize() {
-    // Start inactivity timer
+  /** Begin inactivity tracking. Called when the user logs in. */
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.lastActivity = Date.now();
     this.startInactivityTimer();
+    this.activityEvents.forEach((event) => {
+      document.addEventListener(event, this.activityHandler, { passive: true });
+    });
+  }
 
-    // Set up activity listeners
-    this.setupEventListeners();
+  /** Stop tracking (logout). Also clears any current lock. */
+  stop() {
+    this.running = false;
+    if (this.lockTimeout) {
+      clearInterval(this.lockTimeout);
+      this.lockTimeout = null;
+    }
+    this.activityEvents.forEach((event) => {
+      document.removeEventListener(event, this.activityHandler);
+    });
+    if (this.locked) {
+      this.locked = false;
+      this.notifyListeners();
+    }
+  }
+
+  /** Whether the user has a PIN on file (enables auto-lock). */
+  setPinConfigured(configured: boolean) {
+    this.pinConfigured = configured;
+  }
+
+  /** Fetch from the backend whether the user has a PIN on file. */
+  async fetchPinStatus(): Promise<boolean> {
+    const response = await axios.get('/auth/pin-status');
+    return response.data.pin_set === true;
+  }
+
+  isPinConfigured(): boolean {
+    return this.pinConfigured;
+  }
+
+  /** Whether inactivity tracking is active. */
+  isStarted(): boolean {
+    return this.running;
   }
 
   private startInactivityTimer() {
     this.lockTimeout = setInterval(() => {
       const inactiveDuration = Date.now() - this.lastActivity;
-
-      if (inactiveDuration > INACTIVITY_TIMEOUT_MS && !this.locked) {
-        this.lock();
+      if (this.pinConfigured && !this.locked && inactiveDuration >= INACTIVITY_TIMEOUT_MS) {
+        void this.lock();
       }
     }, ACTIVITY_CHECK_INTERVAL_MS);
   }
 
-  private setupEventListeners() {
-    // Track user activity
-    const events = ["click", "keypress", "scroll", "touchstart", "mousemove"];
-
-    events.forEach((event) => {
-      document.addEventListener(event, () => this.recordActivity(), {
-        passive: true,
-      });
-    });
-  }
-
   /**
-   * Record user activity to prevent auto-lock
+   * Record user activity to reset the inactivity countdown.
    */
   recordActivity() {
-    this.lastActivity = Date.now();
+    if (this.running) {
+      this.lastActivity = Date.now();
+    }
   }
 
   /**
-   * Lock the app due to inactivity
+   * Lock the app. The full-screen lock screen (rendered by the app) blocks
+   * all routes until unlock() succeeds with the user's PIN.
    */
   async lock() {
     if (this.locked) return;
-
     this.locked = true;
-
-    // Notify listeners
-    this.activityListeners.forEach((listener) => listener());
-
-    // Navigate to lock screen
-    // In a real app, this would use the router
-    console.log("[SecurityManager] App locked due to inactivity");
-
-    // Emit custom event for UI components to listen to
-    window.dispatchEvent(new CustomEvent("app-locked"));
+    this.notifyListeners();
+    window.dispatchEvent(new CustomEvent('app-locked'));
   }
 
   /**
-   * Unlock the app with PIN verification
+   * Unlock the app. The PIN is verified server-side against the user's
+   * stored PIN; the app stays locked on failure.
    */
   async unlock(pin: string): Promise<boolean> {
+    if (!this.locked) return true;
     try {
-      // Verify PIN with backend
-      const response = await fetch("/api/auth/verify-pin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin }),
-      });
-
-      if (response.ok) {
+      const response = await axios.post('/auth/verify-pin', { pin });
+      if (response.status === 200) {
         this.locked = false;
         this.recordActivity();
-        window.dispatchEvent(new CustomEvent("app-unlocked"));
+        this.notifyListeners();
+        window.dispatchEvent(new CustomEvent('app-unlocked'));
         return true;
       }
-
       return false;
-    } catch (error) {
-      console.error("[SecurityManager] PIN verification failed:", error);
+    } catch {
+      // 401 = wrong PIN, 400 = no PIN set, network error: stay locked
       return false;
     }
   }
 
   /**
-   * Check if action requires PIN verification and prompt if needed
+   * Gate for sensitive actions. Returns true only if the action may
+   * proceed now. While locked, sensitive actions are blocked until the
+   * user unlocks with their PIN.
    */
   async checkSensitiveAction(action: string): Promise<boolean> {
     if (!SENSITIVE_ACTIONS.includes(action)) {
-      return true; // Action doesn't require verification
+      return true;
     }
-
-    if (!this.locked) {
-      return true; // App is unlocked, action allowed
-    }
-
-    // App is locked, require PIN
-    return await this.promptForPIN();
-  }
-
-  /**
-   * Prompt user for PIN entry
-   */
-  private async promptForPIN(): Promise<boolean> {
-    // Emit event for UI to show PIN dialog
-    return new Promise((resolve) => {
-      const handler = (event: CustomEvent) => {
-        window.removeEventListener("pin-verified", handler as EventListener);
-        resolve(event.detail.verified);
-      };
-
-      window.addEventListener("pin-verified", handler as EventListener);
-      window.dispatchEvent(new CustomEvent("pin-required"));
-    });
+    return !this.locked;
   }
 
   /**
@@ -166,21 +177,25 @@ export class SecurityManager {
   }
 
   /**
-   * Add listener for lock state changes
+   * Subscribe to lock state changes; returns an unsubscribe function.
    */
-  onLockStateChange(callback: () => void) {
-    this.activityListeners.push(callback);
+  onLockStateChange(callback: LockStateListener): () => void {
+    this.lockStateListeners.push(callback);
+    return () => {
+      this.lockStateListeners = this.lockStateListeners.filter((l) => l !== callback);
+    };
+  }
+
+  private notifyListeners() {
+    this.lockStateListeners.forEach((listener) => listener());
   }
 
   /**
    * Clean up resources
    */
   destroy() {
-    if (this.lockTimeout) {
-      clearInterval(this.lockTimeout);
-      this.lockTimeout = null;
-    }
-    this.activityListeners = [];
+    this.stop();
+    this.lockStateListeners = [];
   }
 }
 

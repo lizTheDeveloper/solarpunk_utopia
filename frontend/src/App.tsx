@@ -4,6 +4,7 @@ import { Toaster } from 'sonner'
 import { AuthProvider } from './contexts/AuthContext'
 import { CommunityProvider } from './contexts/CommunityContext'
 import { Layout } from './components/Layout'
+import SecurityLock from './components/SecurityLock'
 import ProtectedRoute from './components/ProtectedRoute'
 import NodeConfigGuard from './components/NodeConfigGuard'
 import LoginPage from './pages/LoginPage'
@@ -135,6 +136,8 @@ function App() {
             }
           />
             </Routes>
+            {/* GAP-108: full-screen lock overlay when the app auto-locks */}
+            <SecurityLock />
           </CommunityProvider>
         </AuthProvider>
       </NodeConfigGuard>
