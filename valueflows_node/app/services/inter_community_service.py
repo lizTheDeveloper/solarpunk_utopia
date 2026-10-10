@@ -4,6 +4,7 @@ Inter-Community Sharing Service
 Implements peer-to-peer federation based on individual choice and trust.
 No gatekeepers. Individuals control their own visibility.
 """
+from collections import deque
 from typing import List, Optional
 import math
 from ..models.sharing_preference import (
@@ -11,6 +12,7 @@ from ..models.sharing_preference import (
     SharingPreferenceCreate,
     VisibilityLevel,
 )
+from ..models.vouch import TRUST_ATTENUATION, MAX_VOUCH_DISTANCE
 from ..repositories.sharing_preference_repo import SharingPreferenceRepository
 from .web_of_trust_service import WebOfTrustService
 from ..database.vouch_repository import VouchRepository
@@ -25,6 +27,7 @@ class InterCommunityService:
         vouch_repo: VouchRepository,
     ):
         self.sharing_pref_repo = sharing_pref_repo
+        self.vouch_repo = vouch_repo
         self.web_of_trust = WebOfTrustService(vouch_repo)
 
     async def can_see_resource(
@@ -109,26 +112,76 @@ class InterCommunityService:
 
     def _compute_trust_between(self, viewer_id: str, creator_id: str) -> float:
         """
-        Compute trust connection between viewer and creator.
+        Compute the pairwise trust connection between a specific viewer
+        and a specific creator.
 
-        Returns non-zero if there's ANY trust path connecting them:
-        - Viewer has trust in the network (someone vouched for them)
-
-        This is an MVP implementation. A full implementation would compute
-        bidirectional trust paths between specific users.
+        Requires an actual vouch path between these two users (in either
+        direction), attenuated per hop: TRUST_ATTENUATION ** hops.
+        A user's absolute network standing (distance to a genesis node)
+        never grants trust in a specific other user - two people both
+        vouched by the same genesis node have no trust path between them.
         """
+        if not viewer_id or not creator_id:
+            return 0.0
+
         if viewer_id == creator_id:
             return 1.0  # Full trust in yourself
 
-        # Check if viewer has trust in the network
-        # If someone vouched for them, they have a trust connection
-        viewer_trust = self.web_of_trust.compute_trust_score(viewer_id)
+        hops = self._shortest_vouch_path(viewer_id, creator_id)
 
-        # Return the viewer's trust score
-        # This works because:
-        # - If creator vouched for viewer -> viewer has trust > 0
-        # - If neither vouched -> viewer has trust = 0
-        return viewer_trust.computed_trust
+        if hops is None:
+            return 0.0
+
+        return TRUST_ATTENUATION ** hops
+
+    def _shortest_vouch_path(self, user_a: str, user_b: str) -> Optional[int]:
+        """
+        Shortest directed vouch path between two users, in either direction.
+
+        A vouch edge points from voucher to vouchee. Returns the hop count
+        of the shortest non-revoked path connecting the two users
+        (a -> b or b -> a), or None when they are not connected.
+        """
+        best: Optional[int] = None
+        for start, target in ((user_a, user_b), (user_b, user_a)):
+            hops = self._vouch_path_length(start, target)
+            if hops is not None and (best is None or hops < best):
+                best = hops
+        return best
+
+    def _vouch_path_length(self, start: str, target: str) -> Optional[int]:
+        """
+        BFS over non-revoked vouches (following voucher -> vouchee edges).
+
+        Returns the hop count from start to target, or None if target is
+        unreachable within MAX_VOUCH_DISTANCE hops.
+        """
+        if start == target:
+            return 0
+
+        queue: deque = deque([(start, 0)])
+        visited = {start}
+
+        while queue:
+            current, depth = queue.popleft()
+
+            if depth >= MAX_VOUCH_DISTANCE:
+                continue
+
+            for vouch in self.vouch_repo.get_vouches_by_user(current):
+                if vouch.revoked:
+                    continue
+
+                vouchee_id = vouch.vouchee_id
+
+                if vouchee_id == target:
+                    return depth + 1
+
+                if vouchee_id not in visited:
+                    visited.add(vouchee_id)
+                    queue.append((vouchee_id, depth + 1))
+
+        return None
 
     def _calculate_distance_km(
         self, lat1: float, lon1: float, lat2: float, lon2: float
