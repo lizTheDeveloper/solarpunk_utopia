@@ -233,7 +233,7 @@ class LibraryCacheService:
 
             # Get current access count
             cursor = await db.execute("""
-                SELECT access_count, file_size FROM library_cache WHERE file_hash = ?
+                SELECT access_count, file_size, tags FROM library_cache WHERE file_hash = ?
             """, (file_hash,))
 
             row = await cursor.fetchone()
@@ -242,10 +242,10 @@ class LibraryCacheService:
 
             access_count = row[0] + 1
             file_size = row[1]
+            tags = [t for t in (row[2] or "").split(",") if t]
 
-            # Calculate new priority score
-            # TODO: Get tags from manifest
-            priority_score = self._calculate_priority_score(file_size, access_count, [])
+            # Calculate new priority score (tag boost must survive re-access)
+            priority_score = self._calculate_priority_score(file_size, access_count, tags)
 
             # Update
             await db.execute("""
