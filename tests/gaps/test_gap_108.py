@@ -264,3 +264,46 @@ def test_parallel_guesses_cannot_exceed_the_limit(tmp_path, monkeypatch, client)
     assert count >= 5
     fresh = _register(client, "racer")
     assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(fresh, csrf)).status_code == 401
+
+
+def test_lockout_expires_so_nobody_can_be_locked_out_forever(client):
+    from freezegun import freeze_time
+    with freeze_time("2026-10-10 12:00:00") as clock:
+        token = _register(client, "expiring")
+        csrf = _csrf(client)
+        client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf))
+        for _ in range(5):
+            client.post("/auth/verify-pin", json={"pin": "0000"}, headers=_headers(token, csrf))
+
+        clock.move_to("2026-10-10 12:10:00")
+        t2 = _register(client, "expiring")
+        assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(t2, csrf)).status_code == 401
+
+        clock.move_to("2026-10-10 12:16:00")
+        t3 = _register(client, "expiring")
+        assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(t3, csrf)).status_code == 200
+
+
+def test_parallel_guesses_are_hard_capped(client):
+    """At most MAX_PIN_ATTEMPTS guesses are ever evaluated, however many arrive at once."""
+    import asyncio, httpx
+    from app.main import app
+    from app.auth import service as auth_service_mod
+
+    evaluated = []
+    real = auth_service_mod.verify_stored_pin
+    auth_service_mod.verify_stored_pin = lambda stored, pin: (evaluated.append(pin), real(stored, pin))[1]
+    try:
+        token = _register(client, "capped")
+        csrf = _csrf(client)
+        client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(token, csrf))
+
+        async def burst():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+                                         cookies=dict(client.cookies)) as ac:
+                await asyncio.gather(*[ac.post("/auth/verify-pin", json={"pin": f"{i:04d}"},
+                                               headers=_headers(token, csrf)) for i in range(30)])
+        asyncio.run(burst())
+    finally:
+        auth_service_mod.verify_stored_pin = real
+    assert len(evaluated) <= 5, f"{len(evaluated)} guesses were evaluated"

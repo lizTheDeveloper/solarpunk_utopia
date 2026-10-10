@@ -13,3 +13,7 @@ ALTER TABLE users ADD COLUMN pin_hash TEXT;
 -- for the user is revoked (full re-login), so a 4-digit PIN cannot be
 -- brute-forced through a stolen unlocked session.
 ALTER TABLE users ADD COLUMN pin_failed_attempts INTEGER NOT NULL DEFAULT 0;
+
+-- When the PIN lockout expires (ISO-8601 UTC). A timed lockout bounds
+-- brute force without letting anyone lock a person out permanently.
+ALTER TABLE users ADD COLUMN pin_locked_until TEXT;
