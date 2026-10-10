@@ -10,6 +10,7 @@ Handles all panic features:
 CRITICAL: All wipes must be SECURE (overwrite, not just delete).
 """
 import bcrypt
+import logging
 import os
 import sqlite3
 import secrets
@@ -39,6 +40,8 @@ from app.models.bundle import BundleCreate
 from app.models.priority import Priority, Audience, Topic, ReceiptPolicy
 from app.services.bundle_service import BundleService
 from app.services.crypto_service import CryptoService
+
+logger = logging.getLogger(__name__)
 
 
 class PanicService:
@@ -200,7 +203,9 @@ class PanicService:
         # Propagate immediately to network
         await self.propagate_burn_notice(notice.id)
 
-        return notice
+        # Return the persisted state (propagation updates status and
+        # propagated_at); never a stale in-memory copy.
+        return self.repo.get_burn_notice(notice.id) or notice
 
     async def propagate_burn_notice(self, notice_id: str) -> bool:
         """Propagate burn notice to network via DTN.
@@ -211,11 +216,15 @@ class PanicService:
         if not notice:
             return False
 
-        # If bundle service not available, fall back to marking as sent
-        # (for backward compatibility during transition)
+        # No DTN path available: do NOT fake delivery. The notice stays
+        # PENDING so it can be propagated once a bundle service exists.
         if not self.bundle_service:
-            self.repo.update_burn_notice_status(notice_id, BurnNoticeStatus.SENT)
-            return True
+            logger.warning(
+                "Burn notice %s for user %s NOT propagated: no bundle "
+                "service available; status remains PENDING",
+                notice_id, notice.user_id,
+            )
+            return False
 
         # Create DTN bundle for burn notice propagation
         bundle_create = BundleCreate(
@@ -249,27 +258,37 @@ class PanicService:
         self.repo.update_burn_notice_status(notice_id, BurnNoticeStatus.SENT)
         return True
 
-    async def resolve_burn_notice(self, user_id: str, notice_id: str) -> bool:
+    async def resolve_burn_notice(self, user_id: str, notice_id: str) -> Tuple[bool, bool]:
         """User confirms they're safe and re-authenticates.
 
         This restores their trust and clears the burn notice.
         Sends "all clear" message to network to restore user's reputation.
+
+        Returns:
+            (resolved, all_clear_propagated) - callers must not claim the
+            network was notified unless all_clear_propagated is True.
         """
         notice = self.repo.get_burn_notice(notice_id)
         if not notice or notice.user_id != user_id:
-            return False
+            return False, False
 
         # Mark as resolved
         self.repo.update_burn_notice_status(notice_id, BurnNoticeStatus.RESOLVED)
 
         # Send "all clear" message to network
-        await self._propagate_all_clear(notice)
+        all_clear_propagated = await self._propagate_all_clear(notice)
+        if not all_clear_propagated:
+            logger.warning(
+                "Burn notice %s for user %s resolved locally but the all "
+                "clear was NOT propagated (no bundle service available)",
+                notice_id, notice.user_id,
+            )
 
         # Note: Trust score restoration is handled automatically by WebOfTrustService
         # when it queries for active burn notices. Resolved notices no longer
         # reduce trust.
 
-        return True
+        return True, all_clear_propagated
 
     async def _propagate_all_clear(self, notice: BurnNotice) -> bool:
         """Propagate "all clear" message to network via DTN.
@@ -314,17 +333,51 @@ class PanicService:
         CRITICAL: This must complete in <3 seconds and SECURELY delete data
         (overwrite, not just delete).
 
+        Categories are wiped best-effort: a failure in one category never
+        stops the rest. But a category whose delete fails for any reason
+        other than "table does not exist" is recorded in
+        data_types_not_wiped and the wipe is NOT reported as a clean
+        success (recovery_possible=False). A person under duress must be
+        told exactly which data categories were NOT wiped.
+
         Args:
             user_id: User whose data to wipe
             trigger: What triggered the wipe
 
         Returns:
-            WipeLog documenting what was wiped
+            WipeLog documenting what was and was not wiped
         """
         wiped_types = []
+        not_wiped_types = []
 
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
+
+        def _sweep(category: str, statements: List[Tuple[str, tuple]]):
+            """Run a category's deletes, classifying success vs failure."""
+            try:
+                for sql, params in statements:
+                    cursor.execute(sql, params)
+            except sqlite3.OperationalError as e:
+                if "no such table" in str(e).lower():
+                    # No table means no data of this category: the
+                    # "nothing remains" postcondition already holds.
+                    wiped_types.append(category)
+                    return
+                not_wiped_types.append(category)
+                logger.error(
+                    "Secure wipe: could not wipe %s for user %s: %s",
+                    category, user_id, e,
+                )
+                return
+            except Exception as e:
+                not_wiped_types.append(category)
+                logger.error(
+                    "Secure wipe: could not wipe %s for user %s: %s",
+                    category, user_id, e,
+                )
+                return
+            wiped_types.append(category)
 
         # 1. Wipe private keys (CRITICAL)
         try:
@@ -348,87 +401,66 @@ class PanicService:
                 # No user_keys table means no stored private key: the
                 # "no private keys remain" postcondition already holds.
                 wiped_types.append("private_keys")
+            else:
+                not_wiped_types.append("private_keys")
+                logger.error(
+                    "Secure wipe: CRITICAL private key delete FAILED for "
+                    "user %s: %s", user_id, e,
+                )
         except Exception as e:
-            # Log error but continue with other wipes
-            print(f"Error wiping private keys: {e}")
-            pass
+            not_wiped_types.append("private_keys")
+            logger.error(
+                "Secure wipe: CRITICAL private key delete FAILED for "
+                "user %s: %s", user_id, e,
+            )
 
         # 2. Wipe message history
-        try:
-            cursor.execute("DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?",
-                          (user_id, user_id))
-            wiped_types.append("messages")
-        except sqlite3.OperationalError as e:
-            if "no such table" in str(e).lower():
-                wiped_types.append("messages")
-            pass  # Table might not exist
+        _sweep("messages", [
+            ("DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?", (user_id, user_id)),
+        ])
 
         # 3. Wipe vouch data
-        try:
-            cursor.execute("DELETE FROM vouches WHERE voucher_id = ? OR vouchee_id = ?",
-                          (user_id, user_id))
-            wiped_types.append("vouches")
-        except sqlite3.OperationalError as e:
-            if "no such table" in str(e).lower():
-                wiped_types.append("vouches")
-            pass
+        _sweep("vouches", [
+            ("DELETE FROM vouches WHERE voucher_id = ? OR vouchee_id = ?", (user_id, user_id)),
+        ])
 
         # 4. Wipe local trust scores
-        try:
-            cursor.execute("DELETE FROM trust_scores WHERE user_id = ?", (user_id,))
-            wiped_types.append("local_trust")
-        except sqlite3.OperationalError as e:
-            if "no such table" in str(e).lower():
-                wiped_types.append("local_trust")
-            pass
+        _sweep("local_trust", [
+            ("DELETE FROM trust_scores WHERE user_id = ?", (user_id,)),
+        ])
 
         # 5. Wipe offer/need history
-        try:
-            cursor.execute("DELETE FROM offers WHERE creator_id = ?", (user_id,))
-            cursor.execute("DELETE FROM needs WHERE creator_id = ?", (user_id,))
-            wiped_types.append("offers")
-        except sqlite3.OperationalError as e:
-            if "no such table" in str(e).lower():
-                wiped_types.append("offers")
-            pass
+        _sweep("offers", [
+            ("DELETE FROM offers WHERE creator_id = ?", (user_id,)),
+            ("DELETE FROM needs WHERE creator_id = ?", (user_id,)),
+        ])
 
         # 6. Wipe exchange records
-        try:
-            cursor.execute("DELETE FROM exchanges WHERE provider_id = ? OR receiver_id = ?",
-                          (user_id, user_id))
-            wiped_types.append("exchanges")
-        except sqlite3.OperationalError as e:
-            if "no such table" in str(e).lower():
-                wiped_types.append("exchanges")
-            pass
+        _sweep("exchanges", [
+            ("DELETE FROM exchanges WHERE provider_id = ? OR receiver_id = ?", (user_id, user_id)),
+        ])
 
         # 7. Wipe attestation claims
-        try:
-            cursor.execute("DELETE FROM attestation_claims WHERE user_id = ?", (user_id,))
-            wiped_types.append("attestations")
-        except sqlite3.OperationalError as e:
-            if "no such table" in str(e).lower():
-                wiped_types.append("attestations")
-            pass
+        _sweep("attestations", [
+            ("DELETE FROM attestation_claims WHERE user_id = ?", (user_id,)),
+        ])
 
         # 8. Wipe cell membership
-        try:
-            cursor.execute("DELETE FROM cell_members WHERE user_id = ?", (user_id,))
-            wiped_types.append("cell_membership")
-        except sqlite3.OperationalError as e:
-            if "no such table" in str(e).lower():
-                wiped_types.append("cell_membership")
-            pass
+        _sweep("cell_membership", [
+            ("DELETE FROM cell_members WHERE user_id = ?", (user_id,)),
+        ])
 
         conn.commit()
         conn.close()
 
-        # Log the wipe
+        # Log the wipe - honestly: name every category that was NOT wiped,
+        # and never claim recovery is possible if any delete failed.
         return self.repo.log_wipe(
             user_id=user_id,
             trigger=trigger,
             data_types_wiped=wiped_types,
-            recovery_possible=True  # Can recover with seed phrase
+            data_types_not_wiped=not_wiped_types,
+            recovery_possible=not not_wiped_types
         )
 
     # ===== Seed Phrase / Recovery Methods =====

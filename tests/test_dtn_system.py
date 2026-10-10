@@ -12,12 +12,34 @@ Tests:
 """
 
 import asyncio
+import os
 import sys
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from app.models import Bundle, BundleCreate, Priority, Audience, Topic, QueueName
 from app.services import CryptoService, BundleService, TTLService, CacheService, ForwardingService
 from app.database import init_db, QueueManager, close_db
+from tests.conftest import init_test_db
+
+
+@pytest.fixture(autouse=True)
+def _isolated_dtn_db(tmp_path, monkeypatch):
+    """Run this module against a temp queue DB, not the shared data/dtn_bundles.db.
+
+    The assertions below assume queues start empty; on the shared DB,
+    bundles left by an earlier suite run (this module's own test:Message /
+    test:Priority bundles) broke test_queue_operations' priority ordering
+    on every second run.
+    """
+    import app.database.db as db_module
+
+    db_path = str(tmp_path / "dtn_bundles.db")
+    init_test_db(db_path)
+    monkeypatch.setenv("DB_PATH", db_path)
+    db_module._db_connection = None
+    yield
 
 
 async def test_bundle_creation():

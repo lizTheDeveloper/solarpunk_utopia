@@ -257,6 +257,13 @@ class WipeLog(BaseModel):
     data_types_wiped: list[str] = Field(
         description="What was wiped: ['private_keys', 'messages', 'vouches', etc.]"
     )
+    data_types_not_wiped: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Categories whose wipe FAILED. A person under duress must be "
+            "told exactly which data categories were NOT wiped."
+        )
+    )
     recovery_possible: bool = Field(
         default=True,
         description="Whether recovery is possible (seed phrase still valid)"

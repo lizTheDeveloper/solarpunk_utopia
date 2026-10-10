@@ -13,20 +13,33 @@ import pytest
 from datetime import datetime, timedelta, UTC
 
 from app.models.panic import BurnNoticeStatus
+from app.services.bundle_service import BundleService
+from app.services.crypto_service import CryptoService
 from app.services.panic_service import PanicService
+from tests.conftest import init_test_db
 
 
 @pytest.fixture
-def panic_service():
-    """Create panic service with temporary database."""
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".db") as tmp:
-        db_path = tmp.name
+def panic_service(tmp_path, monkeypatch):
+    """Create panic service with temporary database and a real DTN path.
 
-    service = PanicService(db_path=db_path)
+    The service gets a real BundleService (as production now does), so
+    SENT/RESOLVED statuses reflect actual bundle propagation instead of
+    the old fake fallback.
+    """
+    db_path = str(tmp_path / "panic.db")
+
+    queue_db = str(tmp_path / "dtn_bundles.db")
+    init_test_db(queue_db)
+    monkeypatch.setenv("DB_PATH", queue_db)
+    import app.database.db as db_module
+    db_module._db_connection = None
+
+    service = PanicService(
+        db_path=db_path,
+        bundle_service=BundleService(CryptoService(keys_dir=tmp_path / "keys")),
+    )
     yield service
-
-    # Cleanup
-    os.unlink(db_path)
 
 
 @pytest.mark.asyncio
@@ -199,9 +212,11 @@ async def test_burn_notice_creation(panic_service):
     # Create burn notice
     notice = await panic_service.create_burn_notice(user_id, "manual_trigger")
 
+    # The returned notice reflects the real persisted state: with a
+    # wired BundleService the notice is genuinely sent to the DTN outbox.
     assert notice.user_id == user_id
     assert notice.reason == "manual_trigger"
-    assert notice.status == BurnNoticeStatus.PENDING
+    assert notice.status == BurnNoticeStatus.SENT
     assert notice.vouch_chain_notified is False
 
 
@@ -214,8 +229,11 @@ async def test_burn_notice_resolution(panic_service):
     notice = await panic_service.create_burn_notice(user_id, "manual_trigger")
 
     # Resolve it
-    success = await panic_service.resolve_burn_notice(user_id, notice.id)
-    assert success is True
+    resolved, all_clear_propagated = await panic_service.resolve_burn_notice(user_id, notice.id)
+    assert resolved is True
+    # The fixture is wired to a real BundleService, so the all clear is
+    # genuinely propagated
+    assert all_clear_propagated is True
 
     # Check status
     resolved_notice = panic_service.repo.get_burn_notice(notice.id)

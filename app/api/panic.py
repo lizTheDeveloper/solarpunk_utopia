@@ -6,12 +6,15 @@ OPSEC-critical endpoints:
 - Check burn notice status
 - Recover from seed phrase
 """
+import os
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 
 from app.services.panic_service import PanicService
+from app.services.bundle_service import BundleService
+from app.services.crypto_service import CryptoService
 from app.auth.middleware import get_current_user
 
 router = APIRouter(prefix="/api/panic", tags=["panic"])
@@ -68,9 +71,17 @@ class RecoverFromSeedPhraseRequest(BaseModel):
 # ===== Dependency Injection =====
 
 def get_panic_service() -> PanicService:
-    """Get panic service instance."""
-    # TODO: Get from dependency injection container
-    return PanicService(db_path="data/solarpunk.db")
+    """Get panic service instance.
+
+    The panic service MUST have a real BundleService injected: burn
+    notices and "all clear" messages are only meaningful if they are
+    actually signed and enqueued for DTN propagation.
+    """
+    db_path = os.environ.get("PANIC_DB_PATH", "data/solarpunk.db")
+    return PanicService(
+        db_path=db_path,
+        bundle_service=BundleService(CryptoService()),
+    )
 
 
 # ===== Duress PIN Endpoints =====
@@ -155,10 +166,23 @@ async def trigger_quick_wipe(
     """
     try:
         wipe_log = service.trigger_quick_wipe(user_id, request.confirmed)
+        if wipe_log.data_types_not_wiped:
+            return {
+                "success": False,
+                "message": (
+                    "Wipe incomplete - the following data was NOT wiped: "
+                    f"{', '.join(wipe_log.data_types_not_wiped)}. "
+                    "Investigate immediately."
+                ),
+                "wiped": wipe_log.data_types_wiped,
+                "not_wiped": wipe_log.data_types_not_wiped,
+                "recovery_possible": wipe_log.recovery_possible
+            }
         return {
             "success": True,
             "message": "Data wiped successfully",
             "wiped": wipe_log.data_types_wiped,
+            "not_wiped": wipe_log.data_types_not_wiped,
             "recovery_possible": wipe_log.recovery_possible
         }
     except ValueError as e:
@@ -294,13 +318,22 @@ async def resolve_burn_notice(
     Sends "all clear" message to network.
     Requires re-authentication.
     """
-    success = await service.resolve_burn_notice(user_id, request.notice_id)
-    if not success:
+    resolved, all_clear_sent = await service.resolve_burn_notice(user_id, request.notice_id)
+    if not resolved:
         raise HTTPException(status_code=404, detail="Burn notice not found")
+
+    if all_clear_sent:
+        message = "Burn notice resolved, trust restored, all clear sent to network"
+    else:
+        message = (
+            "Burn notice resolved locally, but the all clear was NOT sent to "
+            "the network (no DTN path available). It must be retried."
+        )
 
     return {
         "success": True,
-        "message": "Burn notice resolved, trust restored, all clear sent to network"
+        "message": message,
+        "all_clear_sent": all_clear_sent
     }
 
 
@@ -397,6 +430,7 @@ async def get_panic_status(
                 "trigger": log.trigger,
                 "wiped_at": log.wiped_at.isoformat(),
                 "data_types_wiped": log.data_types_wiped,
+                "data_types_not_wiped": log.data_types_not_wiped,
                 "recovery_possible": log.recovery_possible
             }
             for log in status["wipe_history"]
