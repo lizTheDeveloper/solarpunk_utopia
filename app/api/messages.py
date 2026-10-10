@@ -8,19 +8,30 @@ Only the recipient can decrypt message content.
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Optional
 from pydantic import BaseModel
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
+import logging
 import uuid
 import base64
 import sqlite3
 
 from ..database import get_db
 from .cells import get_current_user
-from ..crypto import encrypt_message
+from app.auth.middleware import require_auth
+from app.auth.models import User
+from ..crypto import (
+    encrypt_message,
+    open_box,
+    generate_x25519_keypair,
+    sign_keypair_attestation,
+    verify_keypair_attestation,
+)
 from ..services.bundle_service import BundleService
 from ..services.crypto_service import CryptoService
 from ..models.bundle import BundleCreate
 from ..models.priority import Priority, Audience, Topic, ReceiptPolicy
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/messages", tags=["messages"])
 
@@ -44,13 +55,23 @@ class Message(BaseModel):
     recipient_id: str
     thread_id: Optional[str] = None
     message_type: str = "direct"
-    encrypted_content: str  # Base64 encoded
+    encrypted_content: str  # Base64 encoded NaCl box ciphertext (nonce + ciphertext)
     ephemeral_key: str
     timestamp: str
     expires_at: Optional[str] = None
     delivery_status: str = "pending"
     delivered_at: Optional[str] = None
     read_at: Optional[str] = None
+    # Plaintext, populated only for participants (sender or recipient) who
+    # have key material on this node. Never populated for non-participants.
+    decrypted_content: Optional[str] = None
+
+
+class UserKeyInfo(BaseModel):
+    user_id: str
+    public_key: str  # Base64 32-byte X25519 public key
+    public_key_signature: str  # Self-signed attestation (JSON: ed25519 key + signature)
+    key_created_at: str
 
 
 class MessageThread(BaseModel):
@@ -80,6 +101,143 @@ class MessageReceipt(BaseModel):
     recipient_id: str
     receipt_type: str
     timestamp: str
+
+
+async def _decrypt_for_participant(
+    db, sender_id: str, recipient_id: str, encrypted_b64: str, user_id: str, message_id: str
+) -> Optional[str]:
+    """Decrypt a stored message for a participant (sender or recipient).
+
+    Uses the participant's own private key and the other party's public key
+    from user_keys. Returns None when key material is missing or decryption
+    fails - never a fabricated value.
+    """
+    other_id = recipient_id if user_id == sender_id else sender_id
+
+    cursor = await db.execute(
+        "SELECT public_key FROM user_keys WHERE user_id = ?", (other_id,)
+    )
+    other_key_row = await cursor.fetchone()
+    if not other_key_row:
+        return None
+
+    cursor = await db.execute(
+        "SELECT private_key FROM user_keys WHERE user_id = ?", (user_id,)
+    )
+    own_key_row = await cursor.fetchone()
+    if not own_key_row or not own_key_row[0]:
+        return None
+
+    try:
+        ciphertext = base64.b64decode(encrypted_b64)
+        return open_box(
+            ciphertext,
+            base64.b64decode(own_key_row[0]),
+            base64.b64decode(other_key_row[0]),
+        )
+    except Exception:
+        logger.warning(
+            "decryption_failed message_id=%s user_id=%s", message_id, user_id
+        )
+        return None
+
+
+@router.post("/keys", response_model=UserKeyInfo)
+async def provision_message_keys(user: User = Depends(require_auth)):
+    """
+    Provision the user's X25519 E2E keypair on this node (idempotent).
+
+    The keypair is generated locally and stored in user_keys. The public key
+    is shareable; the private key stays on this node so the user can decrypt
+    their own messages.
+    """
+    db = await get_db()
+
+    cursor = await db.execute(
+        """
+        SELECT public_key, public_key_signature, key_created_at, private_key
+        FROM user_keys WHERE user_id = ?
+        """,
+        (user.id,)
+    )
+    row = await cursor.fetchone()
+
+    if row:
+        public_key, public_key_signature, key_created_at, private_key = row
+        if not private_key:
+            raise HTTPException(
+                status_code=409,
+                detail="Existing keypair has no node-side private key; cannot provision E2E keys"
+            )
+        return UserKeyInfo(
+            user_id=user.id,
+            public_key=public_key,
+            public_key_signature=public_key_signature,
+            key_created_at=key_created_at,
+        )
+
+    private_key, public_key = generate_x25519_keypair()
+    attestation_pub, attestation_sig = sign_keypair_attestation(private_key, public_key)
+
+    # Sanity-check the attestation round-trips before persisting
+    if not verify_keypair_attestation(
+        public_key,
+        base64.b64decode(attestation_pub),
+        base64.b64decode(attestation_sig),
+    ):
+        raise HTTPException(status_code=500, detail="Key attestation verification failed")
+
+    public_key_b64 = base64.b64encode(public_key).decode()
+    private_key_b64 = base64.b64encode(private_key).decode()
+    signature_doc = json.dumps(
+        {"ed25519_public_key": attestation_pub, "signature": attestation_sig}
+    )
+    now = datetime.now(timezone.utc).isoformat()
+
+    await db.execute(
+        """
+        INSERT INTO user_keys (
+            user_id, public_key, public_key_signature, key_created_at, private_key
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        (user.id, public_key_b64, signature_doc, now, private_key_b64),
+    )
+    await db.commit()
+
+    return UserKeyInfo(
+        user_id=user.id,
+        public_key=public_key_b64,
+        public_key_signature=signature_doc,
+        key_created_at=now,
+    )
+
+
+@router.get("/keys", response_model=UserKeyInfo)
+async def get_message_keys(user: User = Depends(require_auth)):
+    """Get the user's E2E public key (404 if not provisioned)."""
+    db = await get_db()
+
+    cursor = await db.execute(
+        """
+        SELECT public_key, public_key_signature, key_created_at, private_key
+        FROM user_keys WHERE user_id = ?
+        """,
+        (user.id,)
+    )
+    row = await cursor.fetchone()
+
+    if not row or not row[3]:
+        raise HTTPException(
+            status_code=404,
+            detail="No E2E keys provisioned; call POST /messages/keys first"
+        )
+
+    return UserKeyInfo(
+        user_id=user.id,
+        public_key=row[0],
+        public_key_signature=row[1],
+        key_created_at=row[2],
+    )
 
 
 @router.post("/", response_model=Message)
@@ -179,14 +337,16 @@ async def send_message(
         timestamp, expires_at
     ))
 
-    # Update thread last message
+    # Update thread last message.
+    # The preview is an honest label - plaintext is never stored server-side
+    # (that would break E2E encryption).
     await db.execute("""
         UPDATE message_threads
         SET last_message_at = ?,
             last_message_preview = ?,
             unread_count = unread_count + 1
         WHERE id = ?
-    """, (timestamp, request.content[:100], thread_id))
+    """, (timestamp, "[encrypted message]", thread_id))
 
     # Create DTN bundle for mesh delivery
     bundle_service = get_bundle_service()
@@ -206,7 +366,7 @@ async def send_message(
         },
         payloadType="messaging:EncryptedMessage",
         priority=Priority.NORMAL,
-        audience=Audience.DIRECT,  # Direct message to recipient
+        audience=Audience.PRIVATE,  # Encrypted direct delivery only
         topic=Topic.MESSAGING,
         tags=["message", f"recipient:{request.recipient_id}", f"thread:{thread_id}"],
         hopLimit=30,
@@ -216,7 +376,7 @@ async def send_message(
 
     # Create bundle and get bundle ID
     bundle = await bundle_service.create_bundle(bundle_create)
-    bundle_id = bundle.id
+    bundle_id = bundle.bundleId
 
     # Store bundle ID for delivery tracking
     await db.execute("""
@@ -264,6 +424,11 @@ async def get_inbox(
 
     messages = []
     for row in rows:
+        decrypted_content = None
+        if row[2] == user_id:
+            decrypted_content = await _decrypt_for_participant(
+                db, row[1], row[2], row[5], user_id, message_id=row[0]
+            )
         messages.append(Message(
             id=row[0],
             sender_id=row[1],
@@ -276,7 +441,8 @@ async def get_inbox(
             expires_at=row[8],
             delivery_status=row[9],
             delivered_at=row[10],
-            read_at=row[11]
+            read_at=row[11],
+            decrypted_content=decrypted_content
         ))
 
     return messages
@@ -352,6 +518,11 @@ async def get_thread_messages(
 
     messages = []
     for row in rows:
+        decrypted_content = None
+        if user_id in (row[1], row[2]):
+            decrypted_content = await _decrypt_for_participant(
+                db, row[1], row[2], row[5], user_id, message_id=row[0]
+            )
         messages.append(Message(
             id=row[0],
             sender_id=row[1],
@@ -364,7 +535,8 @@ async def get_thread_messages(
             expires_at=row[8],
             delivery_status=row[9],
             delivered_at=row[10],
-            read_at=row[11]
+            read_at=row[11],
+            decrypted_content=decrypted_content
         ))
 
     # Mark messages as read

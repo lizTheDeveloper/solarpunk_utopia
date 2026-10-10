@@ -11,6 +11,7 @@ export interface Message {
   delivery_status: 'pending' | 'delivered' | 'read';
   delivered_at?: string;
   read_at?: string;
+  decrypted_content?: string | null;
 }
 
 export interface MessageThread {

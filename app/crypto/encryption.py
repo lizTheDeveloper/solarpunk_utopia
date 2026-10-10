@@ -9,11 +9,13 @@ This module provides actual cryptographic functions for:
 Replaces placeholder Base64 "encryption" with real crypto.
 """
 import os
+import base64
 import ctypes
 import hashlib
 from typing import Tuple
 from nacl.public import PrivateKey, PublicKey, Box
-from nacl.signing import SigningKey
+from nacl.signing import SigningKey, VerifyKey
+from nacl.exceptions import CryptoError
 from nacl.utils import random as nacl_random
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
@@ -65,6 +67,27 @@ def decrypt_message(ciphertext: bytes, sender_pubkey: bytes, recipient_privkey: 
 
     decrypted = box.decrypt(ciphertext)
     return decrypted.decode('utf-8')
+
+
+def open_box(ciphertext: bytes, own_privkey: bytes, other_pubkey: bytes) -> str:
+    """Open a NaCl box using your own private key and the other party's public key.
+
+    Works whether you are the sender or the recipient of the message, since
+    the X25519 shared secret is symmetric.
+
+    Args:
+        ciphertext: Encrypted message (nonce + ciphertext)
+        own_privkey: Your 32-byte X25519 private key
+        other_pubkey: The other party's 32-byte X25519 public key
+
+    Returns:
+        Decrypted plaintext
+
+    Raises:
+        nacl.exceptions.CryptoError: If decryption fails (wrong keys, tampered ciphertext)
+    """
+    box = Box(PrivateKey(own_privkey), PublicKey(other_pubkey))
+    return box.decrypt(ciphertext).decode('utf-8')
 
 
 # ===== Seed Phrase Encryption (AES-256-GCM + Scrypt) =====
@@ -182,6 +205,46 @@ def generate_x25519_keypair() -> Tuple[bytes, bytes]:
     public_key = private_key.public_key
 
     return bytes(private_key), bytes(public_key)
+
+
+def sign_keypair_attestation(x25519_privkey: bytes, x25519_pubkey: bytes) -> Tuple[str, str]:
+    """Create a self-signed attestation binding an X25519 public key to its owner.
+
+    X25519 has no signing operation, so the attestation is produced by a
+    companion Ed25519 key deterministically derived from the X25519 private
+    key. Anyone holding the returned Ed25519 public key can verify that the
+    signer derived it from the private key matching the X25519 public key.
+
+    Args:
+        x25519_privkey: 32-byte X25519 private key
+        x25519_pubkey: 32-byte X25519 public key
+
+    Returns:
+        (ed25519_public_key_b64, signature_b64) where the signature is over
+        the raw X25519 public key bytes
+    """
+    seed = hashlib.sha512(x25519_privkey).digest()[:32]
+    signing_key = SigningKey(seed)
+    signature = signing_key.sign(x25519_pubkey).signature
+    return (
+        base64.b64encode(bytes(signing_key.verify_key)).decode(),
+        base64.b64encode(signature).decode(),
+    )
+
+
+def verify_keypair_attestation(
+    x25519_pubkey: bytes, ed25519_pubkey: bytes, signature: bytes
+) -> bool:
+    """Verify a self-signed X25519 key attestation.
+
+    See sign_keypair_attestation for how attestations are produced.
+    """
+    try:
+        verify_key = VerifyKey(ed25519_pubkey)
+        verify_key.verify(x25519_pubkey, signature)
+        return True
+    except (CryptoError, ValueError):
+        return False
 
 
 # ===== BIP39 Seed Phrase Derivation =====

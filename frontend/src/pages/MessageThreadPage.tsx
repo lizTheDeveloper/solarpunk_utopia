@@ -138,13 +138,9 @@ export function MessageThreadPage() {
 }
 
 function MessageBubble({ message, isOwn }: { message: Message; isOwn: boolean }) {
-  // Decode the base64 content (this is placeholder - real app would decrypt)
-  let content: string;
-  try {
-    content = atob(message.encrypted_content);
-  } catch {
-    content = '[Encrypted Message]';
-  }
+  // The server returns decrypted_content for participants (sender or
+  // recipient). Ciphertext is never decoded client-side with atob().
+  const content = message.decrypted_content ?? '[Encrypted Message]';
 
   return (
     <div
