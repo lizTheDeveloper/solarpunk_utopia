@@ -199,8 +199,8 @@ def test_respond_to_consent(service):
     )
     service.repo.create_consent_request(consent)
 
-    # Respond
-    service.respond_to_connection_consent("consent-1", "allow")
+    # Respond (as the connection the request was addressed to)
+    service.respond_to_connection_consent("consent-1", "allow", user_id="bob-pk")
 
     # Check response recorded
     pending = service.get_pending_consents("bob-pk")
@@ -298,7 +298,7 @@ def test_connection_export_with_consent(service, setup_test_data):
         expires_at=datetime.now(UTC)
     )
     service.repo.create_consent_request(consent)
-    service.respond_to_connection_consent("consent-1", "allow")
+    service.respond_to_connection_consent("consent-1", "allow", user_id="bob-pk")
 
     # Now export
     export = service.export_user_data("maria-pk")

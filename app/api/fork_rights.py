@@ -11,7 +11,11 @@ from datetime import datetime
 
 from app.auth.middleware import require_auth, require_admin_key
 from app.auth.models import User
-from app.services.fork_rights_service import ForkRightsService
+from app.services.fork_rights_service import (
+    ForkRightsService,
+    ConsentNotFoundError,
+    ConsentOwnershipError
+)
 from app.models.fork_rights import (
     DataExportRequest,
     DataExport,
@@ -221,18 +225,28 @@ async def respond_to_consent(
 
     allow=True: They can take your contact info
     allow=False: They get just their side of the relationship
+
+    Only the person the request was addressed to (you) may answer it.
     """
     try:
         service = ForkRightsService()
         service.respond_to_connection_consent(
             consent_id=response.consent_id,
-            response="allow" if response.allow else "deny"
+            response="allow" if response.allow else "deny",
+            user_id=current_user.id
         )
 
         return {
             "status": "success",
             "message": f"Consent {'granted' if response.allow else 'denied'}"
         }
+    except ConsentNotFoundError:
+        raise HTTPException(status_code=404, detail="Consent request not found")
+    except ConsentOwnershipError:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only respond to a consent request addressed to you"
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Consent response failed: {str(e)}")
 
