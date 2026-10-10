@@ -267,29 +267,20 @@ async def get_all_agent_settings(_caller: User = Depends(require_auth)) -> Dict[
     Get settings for all agents.
 
     Returns configuration for each agent including enabled status.
+    Saved settings (from PUT) are merged over each agent's class defaults.
     """
-    # TODO: Load from database/config file
-    # For now, return default configs
-    agents = {
-        "commons-router": CommonsRouterAgent,
-        "mutual-aid-matchmaker": MutualAidMatchmaker,
-        "perishables-dispatcher": PerishablesDispatcher,
-        "work-party-scheduler": WorkPartyScheduler,
-        "permaculture-planner": PermaculturePlanner,
-        "education-pathfinder": EducationPathfinder,
-        "inventory-agent": InventoryAgent,
-        "conquest-of-bread": ConquestOfBreadAgent,
-        "conscientization": ConscientizationAgent,
-        "counter-power": CounterPowerAgent,
-    }
+    from app.database.agent_settings_repository import AgentSettingsRepository
+
+    settings_repo = AgentSettingsRepository()
+    saved_all = await settings_repo.get_all_settings()
 
     settings = {}
-    for name, agent_class in agents.items():
-        # Create default instance to get config
-        agent = agent_class()
+    for name, agent_class in AGENT_CLASSES.items():
+        defaults = dict(agent_class().config)
+        saved = saved_all.get(name)
         settings[name] = AgentSettingsResponse(
             agent_name=name,
-            config=dict(agent.config),
+            config={**defaults, **(saved or {})},
         )
 
     return settings
