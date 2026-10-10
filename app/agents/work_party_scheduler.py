@@ -6,6 +6,7 @@ Coordinates location, time, participants, and resources.
 """
 
 import logging
+import sqlite3
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -104,6 +105,11 @@ class WorkPartyScheduler(BaseAgent):
 
         Returns:
             List of plans requiring work parties
+
+        Raises:
+            DatabaseUnavailableError: If the VF database cannot be
+                opened or queried.  An empty database is NOT an error:
+                it returns [].
         """
         # Query actual VF database via client
         if self.db_client is None:
@@ -114,57 +120,14 @@ class WorkPartyScheduler(BaseAgent):
             # Get work sessions (Plans with type=work_party)
             work_sessions = await self.db_client.get_work_sessions()
             return work_sessions
-        except Exception as e:
-            logger.warning(f"Failed to query VF database for work sessions: {e}")
-            # Fallback to mock data if DB unavailable
-            return [
-                {
-                    "id": "plan:spring-planting-2025",
-                    "name": "Spring Planting 2025",
-                    "description": "Plant 20 fruit trees and guild plantings",
-                    "processes": [
-                    {
-                        "id": "process:site-prep",
-                        "name": "Site Preparation",
-                        "completed": True,
-                    },
-                    {
-                        "id": "process:tree-planting",
-                        "name": "Tree Planting",
-                        "completed": False,
-                        "requires_participants": 5,
-                        "estimated_hours": 4,
-                        "skills_needed": ["gardening", "digging"],
-                        "preferred_skills": ["permaculture"],
-                    }
-                ],
-                "location": "Community Garden - South Plot",
-                "target_date": datetime(2025, 12, 21, 9, 0),
-                "resources_needed": ["trees", "compost", "tools", "water"],
-                "min_participants": 5,
-                "bundle_id": "bundle:plan-spring-planting",
-            },
-            {
-                "id": "plan:tool-shed-build",
-                "name": "Tool Shed Construction",
-                "description": "Build new tool storage shed",
-                "processes": [
-                    {
-                        "id": "process:framing",
-                        "name": "Framing",
-                        "completed": False,
-                        "requires_participants": 4,
-                        "estimated_hours": 6,
-                        "skills_needed": ["carpentry"],
-                    }
-                ],
-                "location": "Workshop Area",
-                "target_date": datetime(2025, 12, 22, 9, 0),
-                "resources_needed": ["lumber", "tools", "hardware"],
-                "min_participants": 4,
-                "bundle_id": "bundle:plan-tool-shed",
-            },
-        ]
+        except sqlite3.Error as e:
+            from ..clients.vf_client import DatabaseUnavailableError
+
+            # A database failure is NOT "no data".  Surface it as a typed
+            # error so the run is recorded as failed instead of silently
+            # substituting fabricated plans.
+            logger.error(f"ValueFlows database unavailable while querying work sessions: {e}")
+            raise DatabaseUnavailableError(f"ValueFlows database unavailable: {e}") from e
 
     def _needs_work_party(self, plan: Dict[str, Any]) -> bool:
         """Check if plan needs a work party scheduled"""

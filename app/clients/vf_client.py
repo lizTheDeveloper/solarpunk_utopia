@@ -29,6 +29,16 @@ logger = logging.getLogger(__name__)
 _VFNODE_PACKAGE = "vfnode_app"
 
 
+class DatabaseUnavailableError(Exception):
+    """
+    Raised when the ValueFlows database cannot be opened or queried.
+
+    Callers must distinguish this (infrastructure problem: report it,
+    retry, alert) from an honest empty result (reachable database with
+    no matching rows).
+    """
+
+
 def _load_vfnode_package() -> None:
     """Register valueflows_node/app in sys.modules as ``vfnode_app``.
 
