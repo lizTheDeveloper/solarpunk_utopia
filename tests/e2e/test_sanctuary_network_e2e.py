@@ -123,7 +123,7 @@ class TestSanctuaryNetworkE2E:
         carol_id = "user-carol"
         cell_id = "cell-phoenix"
 
-        with freeze_time("2025-12-19T10:00:00Z"):
+        with freeze_time("2025-12-19T10:00:00Z") as frozen_time:
             resource = self.service.offer_resource(
                 user_id=carol_id,
                 cell_id=cell_id,
@@ -133,29 +133,29 @@ class TestSanctuaryNetworkE2E:
                 duration_days=7
             )
 
-        # Verify resource created
-        assert resource.id is not None
-        assert resource.resource_type == SanctuaryResourceType.SAFE_SPACE
-        assert resource.sensitivity == SensitivityLevel.HIGH  # Auto-set for safe_space
-        assert resource.offered_by == carol_id
-        assert resource.capacity == 2
-        assert resource.duration_days == 7
-        assert resource.verification_status == VerificationStatus.PENDING
-        assert resource.available is True
+            # Verify resource created
+            assert resource.id is not None
+            assert resource.resource_type == SanctuaryResourceType.SAFE_SPACE
+            assert resource.sensitivity == SensitivityLevel.HIGH  # Auto-set for safe_space
+            assert resource.offered_by == carol_id
+            assert resource.capacity == 2
+            assert resource.duration_days == 7
+            assert resource.verification_status == VerificationStatus.PENDING
+            assert resource.available is True
 
-        # ===== Step 2: Resource NOT visible until verified =====
-        # Low-trust user should not see unverified resource
-        low_trust_resources = self.service.get_available_resources(
-            cell_id=cell_id,
-            user_trust_score=0.85,  # Even high trust can't see unverified
-            resource_type=SanctuaryResourceType.SAFE_SPACE
-        )
-        assert len(low_trust_resources) == 0  # Not yet verified
+            # ===== Step 2: Resource NOT visible until verified =====
+            # Low-trust user should not see unverified resource
+            low_trust_resources = self.service.get_available_resources(
+                cell_id=cell_id,
+                user_trust_score=0.85,  # Even high trust can't see unverified
+                resource_type=SanctuaryResourceType.SAFE_SPACE
+            )
+            assert len(low_trust_resources) == 0  # Not yet verified
 
-        # ===== Step 3: First steward verification =====
-        alice_steward_id = "steward-alice"
+            # ===== Step 3: First steward verification =====
+            alice_steward_id = "steward-alice"
 
-        with freeze_time("2025-12-19T11:00:00Z"):
+            frozen_time.move_to("2025-12-19T11:00:00Z")
             # Alice verifies: in-person visit, checks escape routes
             self.service.add_verification(
                 resource_id=resource.id,
@@ -167,24 +167,24 @@ class TestSanctuaryNetworkE2E:
                 buddy_protocol_available=True
             )
 
-        # Get verification status
-        verification = self.service.get_verification_status(resource.id)
-        assert verification.verification_count == 1
-        assert verification.needs_second_verification is True
-        assert verification.is_valid is False  # Need 2+ verifications
+            # Get verification status
+            verification = self.service.get_verification_status(resource.id)
+            assert verification.verification_count == 1
+            assert verification.needs_second_verification is True
+            assert verification.is_valid is False  # Need 2+ verifications
 
-        # Still not visible (need 2+ verifications)
-        resources_after_one = self.service.get_available_resources(
-            cell_id=cell_id,
-            user_trust_score=0.85,
-            resource_type=SanctuaryResourceType.SAFE_SPACE
-        )
-        assert len(resources_after_one) == 0
+            # Still not visible (need 2+ verifications)
+            resources_after_one = self.service.get_available_resources(
+                cell_id=cell_id,
+                user_trust_score=0.85,
+                resource_type=SanctuaryResourceType.SAFE_SPACE
+            )
+            assert len(resources_after_one) == 0
 
-        # ===== Step 4: Second steward verification =====
-        bob_steward_id = "steward-bob"
+            # ===== Step 4: Second steward verification =====
+            bob_steward_id = "steward-bob"
 
-        with freeze_time("2025-12-19T12:00:00Z"):
+            frozen_time.move_to("2025-12-19T12:00:00Z")
             # Bob verifies: video call, confirms capacity
             self.service.add_verification(
                 resource_id=resource.id,
@@ -196,21 +196,21 @@ class TestSanctuaryNetworkE2E:
                 buddy_protocol_available=True
             )
 
-        # Now resource is valid (2 verifications)
-        verification_after_two = self.service.get_verification_status(resource.id)
-        assert verification_after_two.verification_count == 2
-        assert verification_after_two.is_valid is True
-        assert verification_after_two.expires_at is not None  # 90 days from last check
+            # Now resource is valid (2 verifications)
+            verification_after_two = self.service.get_verification_status(resource.id)
+            assert verification_after_two.verification_count == 2
+            assert verification_after_two.is_valid is True
+            assert verification_after_two.expires_at is not None  # 90 days from last check
 
-        # Update resource verification status
-        resource_updated = self.service.repo.get_resource(resource.id)
-        resource_updated.verification_status = VerificationStatus.VERIFIED
-        self.service.repo.update_resource(resource_updated)
+            # Update resource verification status
+            resource_updated = self.service.repo.get_resource(resource.id)
+            resource_updated.verification_status = VerificationStatus.VERIFIED
+            self.service.repo.update_resource(resource_updated)
 
-        # ===== Step 5: Third steward verification (optional, increases trust) =====
-        dave_steward_id = "steward-dave"
+            # ===== Step 5: Third steward verification (optional, increases trust) =====
+            dave_steward_id = "steward-dave"
 
-        with freeze_time("2025-12-19T13:00:00Z"):
+            frozen_time.move_to("2025-12-19T13:00:00Z")
             # Dave verifies: trusted referral (knows Carol personally)
             self.service.add_verification(
                 resource_id=resource.id,
@@ -222,30 +222,30 @@ class TestSanctuaryNetworkE2E:
                 buddy_protocol_available=True
             )
 
-        verification_final = self.service.get_verification_status(resource.id)
-        assert verification_final.verification_count == 3
+            verification_final = self.service.get_verification_status(resource.id)
+            assert verification_final.verification_count == 3
 
-        # ===== Step 6: Resource NOW visible to high-trust users =====
-        high_trust_resources = self.service.get_available_resources(
-            cell_id=cell_id,
-            user_trust_score=0.85,  # HIGH sensitivity requires 0.8+
-            resource_type=SanctuaryResourceType.SAFE_SPACE
-        )
-        assert len(high_trust_resources) == 1
-        assert high_trust_resources[0].id == resource.id
+            # ===== Step 6: Resource NOW visible to high-trust users =====
+            high_trust_resources = self.service.get_available_resources(
+                cell_id=cell_id,
+                user_trust_score=0.85,  # HIGH sensitivity requires 0.8+
+                resource_type=SanctuaryResourceType.SAFE_SPACE
+            )
+            assert len(high_trust_resources) == 1
+            assert high_trust_resources[0].id == resource.id
 
-        # Low-trust users still cannot see HIGH sensitivity resources
-        medium_trust_resources = self.service.get_available_resources(
-            cell_id=cell_id,
-            user_trust_score=0.65,  # Below 0.8 threshold
-            resource_type=SanctuaryResourceType.SAFE_SPACE
-        )
-        assert len(medium_trust_resources) == 0
+            # Low-trust users still cannot see HIGH sensitivity resources
+            medium_trust_resources = self.service.get_available_resources(
+                cell_id=cell_id,
+                user_trust_score=0.65,  # Below 0.8 threshold
+                resource_type=SanctuaryResourceType.SAFE_SPACE
+            )
+            assert len(medium_trust_resources) == 0
 
-        # ===== Step 7: Steward creates urgent sanctuary request =====
-        steward_coordinator_id = "steward-coordinator"
+            # ===== Step 7: Steward creates urgent sanctuary request =====
+            steward_coordinator_id = "steward-coordinator"
 
-        with freeze_time("2025-12-19T14:00:00Z"):
+            frozen_time.move_to("2025-12-19T14:00:00Z")
             request = self.service.create_request(
                 user_id="user-person-at-risk",
                 cell_id=cell_id,
@@ -258,13 +258,13 @@ class TestSanctuaryNetworkE2E:
                 location_hint="Phoenix metro"
             )
 
-        assert request.id is not None
-        assert request.urgency == "urgent"
-        assert request.verified_by == steward_coordinator_id
-        assert request.status == "pending"
+            assert request.id is not None
+            assert request.urgency == "urgent"
+            assert request.verified_by == steward_coordinator_id
+            assert request.status == "pending"
 
-        # ===== Step 8: Coordinator matches request to resource =====
-        with freeze_time("2025-12-19T14:30:00Z"):
+            # ===== Step 8: Coordinator matches request to resource =====
+            frozen_time.move_to("2025-12-19T14:30:00Z")
             match = self.service.match_request_to_resource(
                 request_id=request.id,
                 resource_id=resource.id,
@@ -272,22 +272,22 @@ class TestSanctuaryNetworkE2E:
                 steward_id=steward_coordinator_id
             )
 
-        assert match.id is not None
-        assert match.request_id == request.id
-        assert match.resource_id == resource.id
-        assert match.coordinated_by == steward_coordinator_id
-        assert match.status == "active"
+            assert match.id is not None
+            assert match.request_id == request.id
+            assert match.resource_id == resource.id
+            assert match.coordinated_by == steward_coordinator_id
+            assert match.status == "active"
 
-        # ===== Step 9: Coordination happens (simulated 24h window) =====
-        # In real system: encrypted messages, check-ins, buddy protocol
-        # For E2E test: just verify match is active
+            # ===== Step 9: Coordination happens (simulated 24h window) =====
+            # In real system: encrypted messages, check-ins, buddy protocol
+            # For E2E test: just verify match is active
 
-        active_match = self.service.repo.get_match(match.id)
-        assert active_match.status == "active"
-        assert active_match.completed_at is None
+            active_match = self.service.repo.get_match(match.id)
+            assert active_match.status == "active"
+            assert active_match.completed_at is None
 
-        # ===== Step 10: Match completed =====
-        with freeze_time("2025-12-20T10:00:00Z"):
+            # ===== Step 10: Match completed =====
+            frozen_time.move_to("2025-12-20T10:00:00Z")
             self.service.complete_match(match_id=match.id)
 
             # Record successful use
@@ -300,35 +300,35 @@ class TestSanctuaryNetworkE2E:
             # Get completed match
             completed_match = self.service.repo.get_match(match.id)
 
-        assert completed_match.status == "completed"
-        assert completed_match.completed_at is not None
-        assert completed_match.purge_at is not None
+            assert completed_match.status == "completed"
+            assert completed_match.completed_at is not None
+            assert completed_match.purge_at is not None
 
-        # Verify purge_at is 24 hours after completion
-        expected_purge = completed_match.completed_at + timedelta(hours=24)
-        assert completed_match.purge_at == expected_purge
+            # Verify purge_at is 24 hours after completion
+            expected_purge = completed_match.completed_at + timedelta(hours=24)
+            assert completed_match.purge_at == expected_purge
 
-        # Verify successful use was recorded
-        updated_verification = self.service.repo.get_verification_aggregate(resource.id)
-        assert updated_verification.successful_uses == 1
+            # Verify successful use was recorded
+            updated_verification = self.service.repo.get_verification_aggregate(resource.id)
+            assert updated_verification.successful_uses == 1
 
-        # ===== Step 11: Auto-purge after 24 hours =====
-        with freeze_time("2025-12-21T10:01:00Z"):
+            # ===== Step 11: Auto-purge after 24 hours =====
+            frozen_time.move_to("2025-12-21T10:01:00Z")
             # Run auto-purge process
             self.service.run_auto_purge()
 
-        # Verify match purged
-        purged_match = self.service.repo.get_match(match.id)
-        assert purged_match is None  # Purged from database
+            # Verify match purged
+            purged_match = self.service.repo.get_match(match.id)
+            assert purged_match is None  # Purged from database
 
-        # Verify request also purged
-        purged_request = self.service.repo.get_request(request.id)
-        assert purged_request is None  # Purged
+            # Verify request also purged
+            purged_request = self.service.repo.get_request(request.id)
+            assert purged_request is None  # Purged
 
-        # Resource should still exist (for future use)
-        remaining_resource = self.service.repo.get_resource(resource.id)
-        assert remaining_resource is not None
-        assert remaining_resource.id == resource.id
+            # Resource should still exist (for future use)
+            remaining_resource = self.service.repo.get_resource(resource.id)
+            assert remaining_resource is not None
+            assert remaining_resource.id == resource.id
 
     @pytest.mark.asyncio
     async def test_high_sensitivity_requires_high_trust(self):
@@ -399,8 +399,7 @@ class TestSanctuaryNetworkE2E:
             user_id="user-carol",
             cell_id="cell-phoenix",
             resource_type=SanctuaryResourceType.SAFE_SPACE,
-            description="Safe space",
-            capacity=2
+            description="Safe space"
         )
 
         # Alice verifies
