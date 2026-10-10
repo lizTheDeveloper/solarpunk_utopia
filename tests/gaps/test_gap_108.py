@@ -333,3 +333,20 @@ def test_lockouts_escalate_until_a_correct_pin(client):
         clock.tick(11 * 60); assert correct_pin_works()
         fail_five()                                   # escalation was reset by the correct PIN: back to 15 min
         clock.tick(16 * 60); assert correct_pin_works()
+
+
+def test_interrupted_lockout_still_expires(client):
+    """If a crash left attempts exhausted but no lock time, the lock must heal and expire, not stick forever."""
+    import os, sqlite3
+    from freezegun import freeze_time
+    with freeze_time("2026-10-10 00:00:00") as clock:
+        csrf = _csrf(client)
+        tok = _register(client, "crashed")
+        client.post("/auth/set-pin", json={"pin": "4321"}, headers=_headers(tok, csrf))
+        conn = sqlite3.connect(os.environ["DB_PATH"])
+        conn.execute("UPDATE users SET pin_failed_attempts = 5, pin_locked_until = NULL WHERE name = 'crashed'")
+        conn.commit(); conn.close()
+
+        assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf)).status_code == 401
+        clock.tick(16 * 60)
+        assert client.post("/auth/verify-pin", json={"pin": "4321"}, headers=_headers(tok, csrf)).status_code == 200

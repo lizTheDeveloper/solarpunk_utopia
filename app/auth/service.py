@@ -255,7 +255,16 @@ class AuthService:
         reserved = await cursor.fetchone()
         await db.commit()
         if reserved is None:
-            return False  # no attempt slot left: locked
+            # No attempt slot left. Normally pin_locked_until is set, but if
+            # an earlier request died between using the last slot and
+            # writing the lock, heal it now so the lock still expires.
+            await db.execute(
+                "UPDATE users SET pin_locked_until = ? "
+                "WHERE id = ? AND pin_locked_until IS NULL AND pin_failed_attempts >= ?",
+                ((now + self.PIN_LOCKOUT).isoformat(), user_id, self.MAX_PIN_ATTEMPTS),
+            )
+            await db.commit()
+            return False  # locked
 
         if verify_stored_pin(pin_hash, pin):
             await db.execute(
