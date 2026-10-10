@@ -32,3 +32,4 @@ class Topic(str, Enum):
     INVENTORY = "inventory"
     EDUCATION = "education"
     TRUST = "trust"  # Trust revocations, burn notices, vouches
+    MESSAGING = "messaging"  # E2E encrypted direct messages
