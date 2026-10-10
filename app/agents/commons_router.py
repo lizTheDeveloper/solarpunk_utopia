@@ -6,7 +6,7 @@ Optimizes cache for node's specific role (citizen, bridge, AP, library).
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from .framework import BaseAgent, AgentConfig, Proposal, ProposalType
@@ -75,29 +75,52 @@ class CommonsRouterAgent(BaseAgent):
 
     async def _get_cache_state(self) -> Dict[str, Any]:
         """
-        Get current cache state from database.
+        Get current cache state from the node's bundle database.
 
-        Returns:
-            Cache state including usage, bundle counts, etc.
+        Queries the bundles table for real usage: total sizeBytes,
+        bundle counts by priority and topic, and the age of the oldest
+        cached bundle.
         """
-        # TODO: Query actual cache state from database
-        # For now, return mock data
+        from app.database.db import get_db
+
+        db = await get_db()
+
+        cursor = await db.execute(
+            "SELECT COUNT(*) AS count, COALESCE(SUM(sizeBytes), 0) AS total_bytes "
+            "FROM bundles"
+        )
+        row = await cursor.fetchone()
+        bundle_count = row["count"] if row else 0
+        total_bytes = row["total_bytes"] if row else 0
+
+        cursor = await db.execute(
+            "SELECT priority, COUNT(*) AS n FROM bundles GROUP BY priority"
+        )
+        bundles_by_priority = {r["priority"]: r["n"] for r in await cursor.fetchall()}
+
+        cursor = await db.execute(
+            "SELECT topic, COUNT(*) AS n FROM bundles GROUP BY topic"
+        )
+        bundles_by_topic = {r["topic"]: r["n"] for r in await cursor.fetchall()}
+
+        oldest_bundle_age_days: Optional[int] = None
+        if bundle_count:
+            cursor = await db.execute("SELECT MIN(createdAt) AS oldest FROM bundles")
+            row = await cursor.fetchone()
+            if row and row["oldest"]:
+                oldest = datetime.fromisoformat(row["oldest"])
+                if oldest.tzinfo is None:
+                    oldest = oldest.replace(tzinfo=timezone.utc)
+                oldest_bundle_age_days = max(
+                    0, (datetime.now(timezone.utc) - oldest).days
+                )
+
         return {
-            "used_mb": 800,
-            "bundle_count": 150,
-            "bundles_by_priority": {
-                "emergency": 5,
-                "perishable": 20,
-                "normal": 100,
-                "low": 25,
-            },
-            "bundles_by_topic": {
-                "mutual-aid": 40,
-                "knowledge": 60,
-                "coordination": 30,
-                "inventory": 20,
-            },
-            "oldest_bundle_age_days": 45,
+            "used_mb": total_bytes / (1024 * 1024),
+            "bundle_count": bundle_count,
+            "bundles_by_priority": bundles_by_priority,
+            "bundles_by_topic": bundles_by_topic,
+            "oldest_bundle_age_days": oldest_bundle_age_days,
         }
 
     async def _propose_cache_eviction(
