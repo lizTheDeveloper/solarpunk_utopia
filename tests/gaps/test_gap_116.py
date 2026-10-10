@@ -18,7 +18,7 @@ def auth_headers(token: str) -> dict:
 
 async def register_user(client, name: str):
     """Register via /auth/register. Returns (user_id, token)."""
-    r = await client.post("/auth/register", json={"name": name})
+    r = await client.post("/auth/register", json={"name": name, "password": "correct horse battery staple"})
     assert r.status_code == 200, r.text
     body = r.json()
     return body["user"]["id"], body["token"]

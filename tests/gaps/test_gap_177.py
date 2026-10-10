@@ -98,7 +98,7 @@ def client(tmp_path):
 
 
 def _register_token(client: TestClient) -> str:
-    r = client.post("/auth/register", json={"name": "Gap177User"})
+    r = client.post("/auth/register", json={"name": "Gap177User", "password": "correct horse battery staple"})
     assert r.status_code == 200, r.text
     return r.json()["token"]
 

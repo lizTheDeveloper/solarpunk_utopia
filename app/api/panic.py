@@ -69,6 +69,12 @@ class RecoverFromSeedPhraseRequest(BaseModel):
     password: str = Field(..., description="Password for decrypting local data")
 
 
+class SeedPhraseBackupRequest(BaseModel):
+    """Request to store an encrypted seed phrase backup."""
+    seed_phrase: str = Field(..., description="12 or 24 word BIP39 seed phrase")
+    password: str = Field(..., description="Password to encrypt the backup with")
+
+
 # ===== Dependency Injection =====
 
 def get_panic_service() -> PanicService:
@@ -357,6 +363,32 @@ async def generate_seed_phrase(
     }
 
 
+@router.post("/seed-phrase/backup")
+async def backup_seed_phrase(
+    request: SeedPhraseBackupRequest,
+    user_id: str = Depends(require_user_id),
+    service: PanicService = Depends(get_panic_service)
+):
+    """Store an encrypted backup of your seed phrase on this device.
+
+    The phrase is validated (BIP39) and encrypted with your password;
+    only the ciphertext is stored, so a wiped or lost device can still
+    recover your identity when you have your password.
+    """
+    try:
+        backup = service.backup_seed_phrase(
+            user_id, request.seed_phrase, request.password
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "success": True,
+        "message": "Seed phrase backup stored (encrypted with your password)",
+        "created_at": backup.created_at.isoformat(),
+    }
+
+
 @router.post("/seed-phrase/recover")
 async def recover_from_seed_phrase(
     request: RecoverFromSeedPhraseRequest,
@@ -435,5 +467,8 @@ async def get_panic_status(
                 "recovery_possible": log.recovery_possible
             }
             for log in status["wipe_history"]
-        ]
+        ],
+        "seed_phrase_backup": {
+            "has_backup": status["seed_phrase_backup"]["has_backup"]
+        }
     }

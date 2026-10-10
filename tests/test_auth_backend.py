@@ -24,7 +24,7 @@ async def test_auth_flow():
         print("1. Registering new user 'Bob'...")
         register_response = await client.post(
             f"{base_url}/auth/register",
-            json={"name": "Bob"}
+            json={"name": "Bob", "password": "correct horse battery staple"}
         )
 
         if register_response.status_code != 200:
@@ -72,7 +72,7 @@ async def test_auth_flow():
         print("\n4. Testing login (re-register existing user)...")
         login_response = await client.post(
             f"{base_url}/auth/register",
-            json={"name": "Bob"}
+            json={"name": "Bob", "password": "correct horse battery staple"}
         )
 
         if login_response.status_code != 200:
