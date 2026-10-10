@@ -6,7 +6,10 @@ Tests the LLM client abstraction with different backends.
 
 import asyncio
 import logging
+from typing import List, Optional
+
 from app.llm import get_llm_client, LLMConfig
+from app.llm.client import LLMClient, LLMResponse
 from app.agents import MutualAidMatchmaker
 from app.services import AgentScheduler
 
@@ -107,13 +110,52 @@ async def test_agent_with_llm():
     logger.info(f"Agent created {len(proposals)} proposals")
 
 
+class FakeSchedulerLLMClient(LLMClient):
+    """In-test fake LLM backend, explicitly injected by this test.
+
+    No real LLM service is contacted; responses are clearly labelled fakes.
+    """
+
+    async def generate(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+    ) -> LLMResponse:
+        return LLMResponse(
+            content=f"FAKE-SCHEDULER-RESPONSE to: {prompt[:50]}",
+            model="fake-scheduler-backend",
+            tokens_used=1,
+        )
+
+    async def chat(
+        self,
+        messages: List,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+    ) -> LLMResponse:
+        last = messages[-1].content if messages else ""
+        return LLMResponse(
+            content=f"FAKE-SCHEDULER-RESPONSE to: {last[:50]}",
+            model="fake-scheduler-backend",
+            tokens_used=1,
+        )
+
+    async def health_check(self) -> bool:
+        return True
+
+
 async def test_scheduler():
     """Test agent scheduler"""
     logger.info("\n=== Testing Agent Scheduler ===")
 
-    # Create scheduler with mock LLM
+    # Create scheduler with an explicitly injected in-test fake LLM backend
     config = LLMConfig(backend="mock", model="mock")
-    scheduler = AgentScheduler(llm_config=config)
+    scheduler = AgentScheduler(
+        llm_config=config,
+        llm_client=FakeSchedulerLLMClient(config),
+    )
 
     # Get stats
     stats = scheduler.get_stats()
