@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.middleware import require_auth, get_current_user
 from app.auth.models import User
+from app.api.care_outreach import get_care_service
 
 logger = logging.getLogger(__name__)
 
@@ -449,7 +450,11 @@ async def get_agent_stats(agent_name: str, _caller: User = Depends(require_auth)
 
 
 @router.post("/run/{agent_name}")
-async def run_agent_manually(agent_name: str, _caller: User = Depends(require_steward)) -> Dict:
+async def run_agent_manually(
+    agent_name: str,
+    care_service = Depends(get_care_service),
+    _caller: User = Depends(require_steward)
+) -> Dict:
     """
     Manually trigger an agent run.
 
@@ -470,11 +475,14 @@ async def run_agent_manually(agent_name: str, _caller: User = Depends(require_st
     }
 
     agent_class = agent_classes.get(agent_name)
-    if not agent_class:
-        raise HTTPException(status_code=404, detail=f"Agent {agent_name} not found")
+    if agent_class is None:
+        raise HTTPException(status_code=404, detail=f"Unknown agent: {agent_name}")
 
-    # Create and run agent
-    agent = agent_class()
+    # GAP-132: counter-power detections route through care outreach
+    if agent_class is CounterPowerAgent:
+        agent = agent_class(care_outreach_service=care_service)
+    else:
+        agent = agent_class()
     proposals = await agent.run()
 
     # Store proposals
@@ -489,7 +497,12 @@ async def run_agent_manually(agent_name: str, _caller: User = Depends(require_st
 
 
 @router.post("/{agent_name}/run")
-async def run_agent(agent_name: str, context: Optional[Dict] = None, _caller: User = Depends(require_steward)) -> Dict:
+async def run_agent(
+    agent_name: str,
+    context: Optional[Dict] = None,
+    care_service = Depends(get_care_service),
+    _caller: User = Depends(require_steward)
+) -> Dict:
     """
     Execute an agent and return proposals.
 
@@ -530,7 +543,11 @@ async def run_agent(agent_name: str, context: Optional[Dict] = None, _caller: Us
         raise HTTPException(status_code=404, detail=f"Agent {agent_name} not found")
 
     # Create agent (context data can be passed to agent constructor if needed)
-    agent = agent_class()
+    # GAP-132: counter-power detections route through care outreach
+    if agent_class is CounterPowerAgent:
+        agent = agent_class(care_outreach_service=care_service)
+    else:
+        agent = agent_class()
 
     # Run agent analysis
     proposals = await agent.run()
