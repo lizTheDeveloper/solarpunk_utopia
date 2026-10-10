@@ -36,6 +36,10 @@ class Commitment:
     # What action
     action: str  # e.g., "deliver", "work", "teach"
 
+    # Parties (GAP-069/GAP-168: ownership verification)
+    provider_id: Optional[str] = None  # The agent/user committing to provide
+    receiver_id: Optional[str] = None  # The agent/user receiving
+
     # What resource (if applicable)
     resource_spec_id: Optional[str] = None
     quantity: Optional[float] = None
@@ -71,6 +75,8 @@ class Commitment:
         return {
             "id": self.id,
             "agent_id": self.agent_id,
+            "provider_id": self.provider_id,
+            "receiver_id": self.receiver_id,
             "action": self.action,
             "resource_spec_id": self.resource_spec_id,
             "quantity": self.quantity,
@@ -94,6 +100,8 @@ class Commitment:
         return cls(
             id=data["id"],
             agent_id=data["agent_id"],
+            provider_id=data.get("provider_id"),
+            receiver_id=data.get("receiver_id"),
             action=data["action"],
             resource_spec_id=data.get("resource_spec_id"),
             quantity=data.get("quantity"),
