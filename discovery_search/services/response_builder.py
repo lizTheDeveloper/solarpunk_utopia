@@ -223,68 +223,70 @@ class ResponseBuilder:
 
         Returns:
             List of response data
+
+        Raises:
+            sqlite3.OperationalError (or other DB errors) if the
+            database is unavailable; callers (API layer) translate
+            these into HTTP 500.
         """
-        try:
-            db = await get_discovery_db()
+        db = await get_discovery_db()
 
-            cursor = await db.execute("""
-                SELECT response_data, created_at, result_count,
-                       local_results, cached_results, responder_node_id
-                FROM response_tracking
-                WHERE query_id = ?
-                ORDER BY created_at ASC
-            """, (query_id,))
+        cursor = await db.execute("""
+            SELECT response_data, created_at, result_count,
+                   local_results, cached_results, responder_node_id
+            FROM response_tracking
+            WHERE query_id = ?
+            ORDER BY created_at ASC
+        """, (query_id,))
 
-            rows = await cursor.fetchall()
+        rows = await cursor.fetchall()
 
-            responses = []
-            for row in rows:
-                response_data = json.loads(row["response_data"])
-                response_data["db_created_at"] = row["created_at"]
-                response_data["result_count"] = row["result_count"]
-                responses.append(response_data)
+        responses = []
+        for row in rows:
+            response_data = json.loads(row["response_data"])
+            response_data["db_created_at"] = row["created_at"]
+            response_data["result_count"] = row["result_count"]
+            responses.append(response_data)
 
-            return responses
-
-        except Exception as e:
-            logger.error(f"Error getting query responses: {e}")
-            return []
+        return responses
 
     async def get_response_stats(self) -> dict:
-        """Get statistics about responses"""
-        try:
-            db = await get_discovery_db()
+        """
+        Get statistics about responses.
 
-            # Total responses
-            cursor = await db.execute("""
-                SELECT COUNT(*) as total_responses,
-                       SUM(result_count) as total_results,
-                       SUM(local_results) as total_local,
-                       SUM(cached_results) as total_cached
-                FROM response_tracking
-            """)
+        Raises:
+            sqlite3.OperationalError (or other DB errors) if the
+            database is unavailable; callers (API layer) translate
+            these into HTTP 500.
+        """
+        db = await get_discovery_db()
 
-            row = await cursor.fetchone()
+        # Total responses
+        cursor = await db.execute("""
+            SELECT COUNT(*) as total_responses,
+                   SUM(result_count) as total_results,
+                   SUM(local_results) as total_local,
+                   SUM(cached_results) as total_cached
+            FROM response_tracking
+        """)
 
-            stats = {
-                "total_responses": row["total_responses"] or 0,
-                "total_results": row["total_results"] or 0,
-                "total_local_results": row["total_local"] or 0,
-                "total_cached_results": row["total_cached"] or 0,
-            }
+        row = await cursor.fetchone()
 
-            # Recent responses
-            cursor = await db.execute("""
-                SELECT COUNT(*) as recent_count
-                FROM response_tracking
-                WHERE created_at > datetime('now', '-24 hours')
-            """)
+        stats = {
+            "total_responses": row["total_responses"] or 0,
+            "total_results": row["total_results"] or 0,
+            "total_local_results": row["total_local"] or 0,
+            "total_cached_results": row["total_cached"] or 0,
+        }
 
-            row = await cursor.fetchone()
-            stats["responses_last_24h"] = row["recent_count"] or 0
+        # Recent responses
+        cursor = await db.execute("""
+            SELECT COUNT(*) as recent_count
+            FROM response_tracking
+            WHERE created_at > datetime('now', '-24 hours')
+        """)
 
-            return stats
+        row = await cursor.fetchone()
+        stats["responses_last_24h"] = row["recent_count"] or 0
 
-        except Exception as e:
-            logger.error(f"Error getting response stats: {e}")
-            return {}
+        return stats
