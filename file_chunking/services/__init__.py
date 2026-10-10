@@ -17,7 +17,7 @@ from .chunking_service import ChunkingService
 from .merkle_tree_service import MerkleTreeService
 from .chunk_storage_service import ChunkStorageService
 from .reassembly_service import ReassemblyService
-from .chunk_publisher_service import ChunkPublisherService
+from .chunk_publisher_service import ChunkPublisherService, ChunkPublishError
 from .chunk_request_service import ChunkRequestService
 from .library_cache_service import LibraryCacheService
 from .bundle_receiver_service import BundleReceiverService
@@ -29,6 +29,7 @@ __all__ = [
     "ChunkStorageService",
     "ReassemblyService",
     "ChunkPublisherService",
+    "ChunkPublishError",
     "ChunkRequestService",
     "LibraryCacheService",
     "BundleReceiverService",
