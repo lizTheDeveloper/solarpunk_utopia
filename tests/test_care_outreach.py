@@ -341,3 +341,38 @@ class TestConversionExperiences:
 # Run tests
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestNeedsAnonymity:
+    """Care-outreach needs describe vulnerable situations; they must never identify the person."""
+
+    def test_needs_are_not_linked_to_the_assessed_person(self, care_service, monkeypatch):
+        from valueflows_node.app.repositories.vf.listing_repo import ListingRepository
+        from valueflows_node.app.repositories.vf.agent_repo import AgentRepository
+
+        created = []
+        real_create = ListingRepository.create
+        def capture(self, listing):
+            created.append(listing)
+            return real_create(self, listing)
+        monkeypatch.setattr(ListingRepository, "create", capture)
+
+        agents_created = []
+        monkeypatch.setattr(AgentRepository, "create", lambda self, a: agents_created.append(a))
+
+        care_service.register_volunteer(
+            user_id="volunteer_1", name="Alex",
+            training=["active_listening"], supervision_partner_id="volunteer_2",
+        )
+        care_service.assess_and_provide(
+            user_id="vulnerable_user", volunteer_id="volunteer_1",
+            housing_insecure=True, food_insecure=True, employment_unstable=True,
+            healthcare_access=True, isolated=True,
+        )
+
+        assert len(created) == 5
+        for listing in created:
+            assert listing.anonymous is True
+            assert listing.agent_id is None, f"need {listing.id} exposes who it is for"
+            assert "vulnerable_user" not in str(listing.to_dict())
+        assert agents_created == [], "care outreach must not publish an agent record for the person"

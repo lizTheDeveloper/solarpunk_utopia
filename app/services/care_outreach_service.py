@@ -240,10 +240,8 @@ class CareOutreachService:
 
         # Import VF components
         from valueflows_node.app.database import VFDatabase
-        from valueflows_node.app.models.vf.agent import Agent, AgentType
         from valueflows_node.app.models.vf.listing import Listing, ListingType
         from valueflows_node.app.models.vf.resource_spec import ResourceCategory
-        from valueflows_node.app.repositories.vf.agent_repo import AgentRepository
         from valueflows_node.app.repositories.vf.listing_repo import ListingRepository
         from valueflows_node.app.repositories.vf.resource_spec_repo import ResourceSpecRepository
 
@@ -265,17 +263,7 @@ class CareOutreachService:
         try:
             listing_repo = ListingRepository(conn)
             resource_spec_repo = ResourceSpecRepository(conn)
-            agent_repo = AgentRepository(conn)
             resources_connected = []
-
-            # Need listings reference the assessed user as a VF agent
-            if not agent_repo.exists(assessment.user_id):
-                agent_repo.create(Agent(
-                    id=assessment.user_id,
-                    name=assessment.user_id,
-                    agent_type=AgentType.PERSON,
-                    description="Community member, added by care outreach",
-                ))
 
             # Create needs based on assessment
             if assessment.housing_insecure:
@@ -294,7 +282,7 @@ class CareOutreachService:
                     id=str(uuid.uuid4()),
                     listing_type=ListingType.NEED,
                     resource_spec_id=spec_id,
-                    agent_id=assessment.user_id,
+                    agent_id=None,  # Anonymous: never link a care-outreach need to the person
                     anonymous=True,  # Privacy for vulnerable users
                     location_id=None,
                     quantity=1.0,
@@ -317,7 +305,7 @@ class CareOutreachService:
                     id=str(uuid.uuid4()),
                     listing_type=ListingType.NEED,
                     resource_spec_id=spec_id,
-                    agent_id=assessment.user_id,
+                    agent_id=None,  # Anonymous: never link a care-outreach need to the person
                     anonymous=True,
                     location_id=None,
                     quantity=1.0,
@@ -340,7 +328,7 @@ class CareOutreachService:
                     id=str(uuid.uuid4()),
                     listing_type=ListingType.NEED,
                     resource_spec_id=spec_id,
-                    agent_id=assessment.user_id,
+                    agent_id=None,  # Anonymous: never link a care-outreach need to the person
                     anonymous=True,
                     location_id=None,
                     quantity=1.0,
@@ -362,7 +350,7 @@ class CareOutreachService:
                     id=str(uuid.uuid4()),
                     listing_type=ListingType.NEED,
                     resource_spec_id=spec_id,
-                    agent_id=assessment.user_id,
+                    agent_id=None,  # Anonymous: never link a care-outreach need to the person
                     anonymous=True,
                     location_id=None,
                     quantity=1.0,
@@ -385,7 +373,7 @@ class CareOutreachService:
                     id=str(uuid.uuid4()),
                     listing_type=ListingType.NEED,
                     resource_spec_id=spec_id,
-                    agent_id=assessment.user_id,
+                    agent_id=None,  # Anonymous: never link a care-outreach need to the person
                     anonymous=True,
                     location_id=None,
                     quantity=1.0,
