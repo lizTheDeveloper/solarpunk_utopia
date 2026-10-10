@@ -14,10 +14,15 @@ from typing import Optional, List
 
 from app.services.sanctuary_service import SanctuaryService
 from app.services.web_of_trust_service import WebOfTrustService
-from app.database.vouch_repository import VouchRepository
 from app.models.sanctuary import SanctuaryResourceType, VerificationMethod
 from app.models.vouch import TRUST_THRESHOLDS
-from app.auth.middleware import get_current_user, require_admin_key, require_steward, require_user_id
+from app.auth.middleware import (
+    get_trust_service,
+    get_vouch_repo,
+    require_admin_key,
+    require_steward,
+    require_user_id,
+)
 from app.auth.models import User
 
 router = APIRouter(prefix="/api/sanctuary", tags=["sanctuary"])
@@ -71,14 +76,9 @@ def get_sanctuary_service() -> SanctuaryService:
     return SanctuaryService(db_path="data/solarpunk.db")
 
 
-def get_vouch_repo():
-    """Get VouchRepository instance."""
-    return VouchRepository("data/solarpunk.db")
-
-
-def get_trust_service(repo: VouchRepository = Depends(get_vouch_repo)):
-    """Get WebOfTrustService instance."""
-    return WebOfTrustService(repo)
+# get_vouch_repo / get_trust_service are shared with the rest of the app via
+# app.auth.middleware so every trust check in this module (steward gate,
+# available-resource trust filter) resolves against the same repository.
 
 
 # ===== Sanctuary Resource Endpoints =====
@@ -270,7 +270,7 @@ async def run_auto_purge(
 async def verify_sanctuary_resource(
     resource_id: str,
     request: VerifyResourceRequest,
-    user_id: str = Depends(require_user_id),
+    user: User = Depends(require_steward),
     service: SanctuaryService = Depends(get_sanctuary_service)
 ):
     """Steward verifies a sanctuary resource.
@@ -279,6 +279,8 @@ async def verify_sanctuary_resource(
     Same steward cannot verify twice.
 
     Security:
+    - Verifier must be a steward (trust >= 0.9); low-trust accounts cannot
+      vouch for safe houses people at risk will be sent to
     - Prevents single steward from approving fake/hostile locations
     - Independent verifications on different days recommended
     - Verification expires after 90 days
@@ -286,7 +288,7 @@ async def verify_sanctuary_resource(
     try:
         result = service.add_verification(
             resource_id=resource_id,
-            steward_id=user_id,  # Current user is the steward
+            steward_id=user.id,  # Verified steward is the one verifying
             verification_method=request.verification_method,
             notes=request.notes,
             escape_routes_verified=request.escape_routes_verified,
