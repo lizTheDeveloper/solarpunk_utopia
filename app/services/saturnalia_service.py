@@ -445,8 +445,32 @@ class SaturnaliaService:
             return None
 
     def check_scheduled_events(self) -> List[SaturnaliaEvent]:
-        """Check for configs that should trigger scheduled events."""
-        # This would be called periodically (e.g., daily cron)
-        # For now, return empty list
-        # TODO: Implement scheduled event triggering
-        return []
+        """Trigger events for configs whose scheduled start has passed.
+
+        Intended to be called periodically (e.g. by a daily cron job or
+        background worker). A config is triggered when it is enabled, has a
+        next_scheduled_start at or before now, and does not already have an
+        active event (so overlapping inversions cannot stack). Each trigger
+        reschedules the config's next start, so a second pass over the same
+        state is a no-op.
+
+        Returns the events started by this pass.
+        """
+        now = datetime.now(UTC)
+        active_config_ids = {event.config_id for event in self.repo.get_active_events()}
+
+        triggered: List[SaturnaliaEvent] = []
+        for config in self.repo.get_enabled_configs():
+            if config.next_scheduled_start is None:
+                continue
+            if config.next_scheduled_start > now:
+                continue
+            if config.id in active_config_ids:
+                continue
+            try:
+                event = self.trigger_event(config.id, manual=False)
+            except ValueError:
+                continue
+            triggered.append(event)
+
+        return triggered

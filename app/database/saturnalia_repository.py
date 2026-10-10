@@ -121,6 +121,17 @@ class SaturnaliaRepository:
 
         return self._row_to_config(row)
 
+    def get_enabled_configs(self) -> List[SaturnaliaConfig]:
+        """Get all enabled configurations."""
+        conn = self._get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("SELECT * FROM saturnalia_config WHERE enabled = 1")
+        rows = cursor.fetchall()
+        conn.close()
+
+        return [self._row_to_config(row) for row in rows]
+
     def update_config(self, config: SaturnaliaConfig) -> SaturnaliaConfig:
         """Update a configuration."""
         conn = self._get_connection()
