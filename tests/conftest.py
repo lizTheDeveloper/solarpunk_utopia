@@ -194,7 +194,21 @@ def init_test_db(db_path: str) -> None:
             CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                email TEXT UNIQUE,
+                created_at TEXT NOT NULL,
+                last_login TEXT,
+                settings TEXT DEFAULT '{}'
+            )
+        """)
+        # Sessions table - same as app/database/db.py::init_db()
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                token TEXT UNIQUE NOT NULL,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
 
@@ -208,3 +222,19 @@ def init_test_db(db_path: str) -> None:
     migrations_dir = Path(__file__).parent.parent / "app" / "database" / "migrations"
     if migrations_dir.exists():
         run_migrations_sync(db_path, migrations_dir)
+
+
+TEST_PASSWORD = "correct horse battery staple"
+
+
+def register_user(client, name, password=TEST_PASSWORD):
+    """Register (or, if the name exists, log in) and return the session token.
+
+    Register refuses existing names (no name-only impersonation), so tests
+    that need a second session for the same person log in with the password.
+    """
+    r = client.post("/auth/register", json={"name": name, "password": password})
+    if r.status_code == 409:
+        r = client.post("/auth/login", json={"name": name, "password": password})
+    assert r.status_code == 200, r.text
+    return r.json()["token"]
