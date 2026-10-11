@@ -30,8 +30,9 @@ class ListingRepository(BaseRepository[Listing]):
                 id, listing_type, resource_spec_id, agent_id, anonymous, location_id,
                 quantity, unit, available_from, available_until,
                 title, description, image_url, status, resource_instance_id,
+                community_id, visibility,
                 created_at, updated_at, author, signature
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
         params = (
@@ -50,6 +51,8 @@ class ListingRepository(BaseRepository[Listing]):
             listing.image_url,
             listing.status,
             listing.resource_instance_id,
+            listing.community_id,
+            listing.visibility,
             listing.created_at.isoformat(),
             listing.updated_at.isoformat() if listing.updated_at else None,
             listing.author,
@@ -74,6 +77,7 @@ class ListingRepository(BaseRepository[Listing]):
                 unit = ?,
                 available_from = ?,
                 available_until = ?,
+                visibility = ?,
                 updated_at = ?
             WHERE id = ?
         """
@@ -86,6 +90,7 @@ class ListingRepository(BaseRepository[Listing]):
             listing.unit,
             listing.available_from.isoformat() if listing.available_from else None,
             listing.available_until.isoformat() if listing.available_until else None,
+            listing.visibility,
             listing.updated_at.isoformat(),
             listing.id,
         )

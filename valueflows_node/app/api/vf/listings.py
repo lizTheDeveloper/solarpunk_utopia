@@ -25,7 +25,7 @@ from ...auth.models import User
 router = APIRouter(prefix="/vf/listings", tags=["listings"])
 
 
-@router.post("", response_model=dict)
+@router.post("", response_model=dict, status_code=201)
 async def create_listing(listing_data: ListingCreate):
     """
     Create a new listing (offer or need).
@@ -268,6 +268,8 @@ async def update_listing(
             listing.available_until = update_data["available_until"]
         if "image_url" in update_data:
             listing.image_url = update_data["image_url"]
+        if "visibility" in update_data:
+            listing.visibility = update_data["visibility"]
 
         # Update in database
         updated_listing = listing_repo.update(listing)

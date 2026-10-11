@@ -25,6 +25,17 @@ class ListingStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+# Per-listing visibility levels (inter-community-sharing).
+# Must match the CHECK constraint on listings.visibility in vf_schema.sql.
+ALLOWED_VISIBILITIES = (
+    "my_cell",
+    "my_community",
+    "trusted_network",
+    "anyone_local",
+    "network_wide",
+)
+
+
 class ListingCreate(BaseModel):
     """
     Request model for creating a new listing.
@@ -71,6 +82,29 @@ class ListingCreate(BaseModel):
 
     # Optional resource instance reference
     resource_instance_id: Optional[str] = Field(None, max_length=200)
+
+    # Community scoping (GAP-03)
+    community_id: Optional[str] = Field(None, max_length=200)
+
+    # Per-listing visibility override (inter-community-sharing).
+    # If None, the creator's sharing preference applies.
+    visibility: Optional[str] = Field(
+        None,
+        description="Who can discover this listing; falls back to the "
+        "creator's sharing preference when omitted",
+    )
+
+    @field_validator('visibility')
+    @classmethod
+    def validate_visibility(cls, v: Optional[str]) -> Optional[str]:
+        """Validate the per-listing visibility level"""
+        if v is None:
+            return None
+        if v not in ALLOWED_VISIBILITIES:
+            raise ValueError(
+                f"visibility must be one of: {', '.join(ALLOWED_VISIBILITIES)}"
+            )
+        return v
 
     @field_validator('resource_spec_id')
     @classmethod
@@ -171,6 +205,23 @@ class ListingUpdate(BaseModel):
     description: Optional[str] = Field(None, max_length=2000)
     image_url: Optional[str] = Field(None, max_length=500)
     status: Optional[ListingStatus] = None
+    visibility: Optional[str] = Field(
+        None,
+        description="Per-listing visibility override; omit to keep the "
+        "current value, send null to clear it",
+    )
+
+    @field_validator('visibility')
+    @classmethod
+    def validate_visibility(cls, v: Optional[str]) -> Optional[str]:
+        """Validate the per-listing visibility level"""
+        if v is None:
+            return None
+        if v not in ALLOWED_VISIBILITIES:
+            raise ValueError(
+                f"visibility must be one of: {', '.join(ALLOWED_VISIBILITIES)}"
+            )
+        return v
 
     @field_validator('image_url')
     @classmethod
