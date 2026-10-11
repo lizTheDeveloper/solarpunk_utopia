@@ -18,6 +18,7 @@ Routes:
 from app.auth.models import User
 from app.auth.middleware import require_auth
 from app.auth.middleware import require_user_id
+from app.auth.middleware import require_steward
 
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
@@ -146,21 +147,16 @@ def _require_assignment_holder(service: CareOutreachService, assignment_id: str,
 def register_volunteer(
     request: RegisterVolunteerRequest,
     service: CareOutreachService = Depends(get_care_service),
-    user_id: str = Depends(require_user_id),
+    steward: User = Depends(require_steward),
 ):
-    """Register as a care volunteer
+    """Appoint a care volunteer
 
     You cannot care for someone through a bot. This requires real humans.
-    You can only register yourself.
+    Volunteers can see who is receiving care, so nobody can make
+    themselves one: a steward appoints them.
     """
-    if request.user_id != user_id:
-        raise HTTPException(
-            status_code=403,
-            detail="You can only register yourself as a care volunteer"
-        )
-
     volunteer = service.register_volunteer(
-        user_id=user_id,
+        user_id=request.user_id,
         name=request.name,
         training=request.training,
         supervision_partner_id=request.supervision_partner_id,

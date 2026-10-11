@@ -8,7 +8,7 @@ This API serves people at risk, so the authorization rules are:
 - GET /api/care/assignments/{user_id} must not reveal another person's
   care status to non-volunteers (the person themselves and registered
   volunteers may see it).
-- Volunteer registration registers the caller, not an arbitrary user_id.
+- Nobody can make themselves a volunteer: only a steward appoints one.
 """
 import sqlite3
 from datetime import datetime, timezone
@@ -18,6 +18,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.care_outreach import router as care_router
+from app.auth.middleware import require_auth, require_steward
+from fastapi import Depends, HTTPException
 
 from .helpers import seed_app_db
 
@@ -53,6 +55,13 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(db_path))
     app = FastAPI()
     app.include_router(care_router)
+
+    async def steward_is_vol_1(user=Depends(require_auth)):
+        # Trust scoring is tested elsewhere; here vol-1 holds steward trust.
+        if user.id != "vol-1":
+            raise HTTPException(status_code=403, detail="steward only")
+        return user
+    app.dependency_overrides[require_steward] = steward_is_vol_1
     return TestClient(app, raise_server_exceptions=False), tokens, str(db_path)
 
 
@@ -202,28 +211,33 @@ def test_assessment_volunteer_must_be_caller(client):
     assert r.status_code == 403
 
 
-def test_volunteer_registration_is_self_only(client):
+def test_nobody_can_make_themselves_a_volunteer(client):
     c, tokens, _ = client
-    r = c.post(
-        "/api/care/volunteers",
-        json={
-            "user_id": "user-a", "name": "A", "training": ["active_listening"],
-            "supervision_partner_id": "vol-1",
-        },
-        headers={"Authorization": f"Bearer {tokens['user-a']}"},
-    )
-    assert r.status_code == 200, r.text
-
-    # user-a cannot register user-b as a volunteer
-    r = c.post(
-        "/api/care/volunteers",
-        json={
-            "user_id": "user-b", "name": "B", "training": ["active_listening"],
-            "supervision_partner_id": "vol-1",
-        },
-        headers={"Authorization": f"Bearer {tokens['user-a']}"},
-    )
+    body = {
+        "user_id": "user-a", "name": "A", "training": ["active_listening"],
+        "supervision_partner_id": "vol-1",
+    }
+    r = c.post("/api/care/volunteers", json=body,
+               headers={"Authorization": f"Bearer {tokens['user-a']}"})
     assert r.status_code == 403
+    # and so user-a still cannot read the caseload
+    r = c.get("/api/care/assignments/active",
+              headers={"Authorization": f"Bearer {tokens['user-a']}"})
+    assert r.status_code == 403
+
+
+def test_steward_appoints_a_volunteer(client):
+    c, tokens, _ = client
+    body = {
+        "user_id": "user-a", "name": "A", "training": ["active_listening"],
+        "supervision_partner_id": "vol-1",
+    }
+    r = c.post("/api/care/volunteers", json=body,
+               headers={"Authorization": f"Bearer {tokens['vol-1']}"})
+    assert r.status_code == 200, r.text
+    r = c.get("/api/care/assignments/active",
+              headers={"Authorization": f"Bearer {tokens['user-a']}"})
+    assert r.status_code == 200, r.text
 
 
 def test_registered_volunteer_can_flag(client):
