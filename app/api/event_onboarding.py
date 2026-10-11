@@ -311,7 +311,8 @@ async def get_onboarding_analytics(
 
     analytics = repo.get_analytics()
 
-    # TODO: Populate trust level distribution from trust service
-    # For now, return basic analytics
+    # Trust level distribution across everyone known to the web of trust
+    # (GAP-123): steward / established / member / event tiers.
+    analytics.trust_level_distribution = trust_service.get_trust_level_distribution()
 
     return analytics

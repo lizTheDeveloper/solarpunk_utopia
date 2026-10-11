@@ -325,6 +325,35 @@ class VouchRepository:
 
         return [row[0] for row in rows]
 
+    def get_all_known_users(self) -> List[str]:
+        """Get every user known to the web of trust.
+
+        The union of vouch participants (vouchers and vouchees), genesis
+        nodes, and previously scored users. This is the population a
+        network-wide trust distribution can honestly cover -- users with
+        no vouch, no genesis status and no prior score are simply not in
+        the trust web.
+        """
+        conn = self._get_conn()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT user_id FROM (
+                SELECT voucher_id AS user_id FROM vouches
+                UNION
+                SELECT vouchee_id AS user_id FROM vouches
+                UNION
+                SELECT user_id FROM genesis_nodes
+                UNION
+                SELECT user_id FROM trust_scores
+            )
+            ORDER BY user_id
+        """)
+        rows = cursor.fetchall()
+        self._close_conn(conn)
+
+        return [row[0] for row in rows]
+
     def get_genesis_signing_keys(self) -> Dict[str, str]:
         """Registered signing keys of genesis nodes: {user_id: PEM}. Nodes without a key are omitted."""
         conn = self._get_conn()

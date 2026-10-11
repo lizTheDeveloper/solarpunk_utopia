@@ -267,6 +267,37 @@ class WebOfTrustService:
 
         return (trust_score.computed_trust >= threshold, trust_score.computed_trust)
 
+    def get_trust_level_distribution(self) -> Dict[str, int]:
+        """Count every user known to the web of trust per trust tier (GAP-123).
+
+        Tiers use the network's TRUST_THRESHOLDS:
+        - steward:     trust >= TRUST_THRESHOLDS["steward_actions"] (0.9)
+        - established: trust >= TRUST_THRESHOLDS["vouch_others"] (0.7)
+        - member:      trust >= TRUST_THRESHOLDS["post_offers_needs"] (0.5)
+        - event:       trust < 0.5 (new/event users, no path to genesis)
+
+        Only users actually present in the trust web (vouch participants,
+        genesis nodes, previously scored users) are counted; the bucket
+        values sum to that population's size.
+        """
+        tiers = [
+            ("steward", TRUST_THRESHOLDS["steward_actions"]),
+            ("established", TRUST_THRESHOLDS["vouch_others"]),
+            ("member", TRUST_THRESHOLDS["post_offers_needs"]),
+        ]
+        distribution = {"steward": 0, "established": 0, "member": 0, "event": 0}
+
+        for user_id in self.vouch_repo.get_all_known_users():
+            trust = self.compute_trust_score(user_id).computed_trust
+            for name, threshold in tiers:
+                if trust >= threshold:
+                    distribution[name] += 1
+                    break
+            else:
+                distribution["event"] += 1
+
+        return distribution
+
     def can_vouch_for_others(self, user_id: str) -> bool:
         """Check if user has sufficient trust to vouch for others."""
         meets_threshold, _ = self.check_trust_threshold(user_id, "vouch_others")
