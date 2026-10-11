@@ -6,6 +6,23 @@ import sqlite3
 from pathlib import Path
 import pytest
 import pytest_asyncio
+
+# aiosqlite runs each connection on its own (non-daemon) thread. A test that
+# leaves a connection open on an event loop the cleanup fixture cannot reach
+# keeps that thread alive, and the interpreter then waits for it forever at
+# exit: the suite finishes, prints its summary, and never returns. Daemon
+# threads let the process exit; open connections still close normally.
+import aiosqlite.core as _aiosqlite_core
+
+_aiosqlite_init = _aiosqlite_core.Connection.__init__
+
+
+def _daemon_aiosqlite_init(self, *args, **kwargs):
+    _aiosqlite_init(self, *args, **kwargs)
+    self.daemon = True
+
+
+_aiosqlite_core.Connection.__init__ = _daemon_aiosqlite_init
 import sys
 import os
 
