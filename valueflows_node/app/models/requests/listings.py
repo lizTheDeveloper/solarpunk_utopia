@@ -41,7 +41,11 @@ class ListingCreate(BaseModel):
     listing_type: ListingType
     resource_spec_id: str = Field(..., min_length=1, max_length=200)
 
-    # Agent ID - optional for anonymous gifts (GAP-61)
+    # Agent ID - accepted for backwards compatibility but NOT used for
+    # attribution (GAP-182): the endpoint takes the posting agent from the
+    # session. anonymous=True stores agent_id=None; otherwise the
+    # authenticated user is stored, and a body agent_id naming anyone else
+    # is refused with 403.
     agent_id: Optional[str] = Field(None, min_length=1, max_length=200)
 
     # Anonymous gift flag (GAP-61: Emma Goldman)
@@ -99,14 +103,13 @@ class ListingCreate(BaseModel):
     @field_validator('anonymous')
     @classmethod
     def validate_anonymous_requires_no_agent(cls, v: bool, info) -> bool:
-        """Ensure agent_id is None when anonymous=True, and present when anonymous=False"""
-        agent_id = info.data.get('agent_id')
-        if not v and agent_id is None:
-            # Not anonymous but no agent_id provided
-            raise ValueError("agent_id is required when anonymous=False")
-        if v and agent_id is not None:
-            # Anonymous but agent_id provided - log warning but allow (will be ignored)
-            pass  # We allow this - agent_id will be ignored in service layer
+        """GAP-182: attribution no longer comes from the body.
+
+        The endpoint takes the posting agent from the session: anonymous
+        gifts are stored with agent_id=None, attributed listings under the
+        authenticated user. A body agent_id is therefore never required
+        and never trusted.
+        """
         return v
 
     @field_validator('available_until')

@@ -26,11 +26,16 @@ router = APIRouter(prefix="/vf/listings", tags=["listings"])
 
 
 @router.post("", response_model=dict)
-async def create_listing(listing_data: ListingCreate):
+async def create_listing(
+    listing_data: ListingCreate,
+    current_user: User = Depends(require_auth)
+):
     """
     Create a new listing (offer or need).
 
     GAP-43: Now uses validated Pydantic model instead of raw dict.
+    GAP-182: Requires authentication; the posting agent comes from the
+    session, never from the request body.
 
     Request body validated for:
     - Required fields present
@@ -38,10 +43,29 @@ async def create_listing(listing_data: ListingCreate):
     - String length limits
     - Numeric ranges
     - Enum values
+
+    Attribution:
+    - anonymous gifts store agent_id=None (a client cannot attribute or
+      un-anonymize a gift via the body)
+    - non-anonymous listings are stored under the authenticated user; a
+      body agent_id naming anyone else is refused with 403
     """
     try:
         # Convert validated Pydantic model to dict
         data = listing_data.model_dump()
+
+        # GAP-182: the posting agent is the authenticated user.
+        if listing_data.anonymous:
+            # "anonymous" must mean agent_id=None, whatever the body claims.
+            data["agent_id"] = None
+        else:
+            claimed = listing_data.agent_id
+            if claimed is not None and claimed != current_user.id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Not authorized to post a listing as another agent."
+                )
+            data["agent_id"] = current_user.id
 
         # Generate ID
         data["id"] = f"listing:{uuid.uuid4()}"
@@ -74,6 +98,8 @@ async def create_listing(listing_data: ListingCreate):
         # Return the listing object directly for compatibility with tests
         return created_listing.to_dict()
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
