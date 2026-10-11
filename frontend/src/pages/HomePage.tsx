@@ -3,18 +3,16 @@ import { useEffect } from 'react';
 import { useOffers } from '@/hooks/useOffers';
 import { useNeeds } from '@/hooks/useNeeds';
 import { useExchanges } from '@/hooks/useExchanges';
-import { useNetworkStatus } from '@/hooks/useBridge';
-import { useBundleStats } from '@/hooks/useBundles';
 import { useProposals } from '@/hooks/useAgents';
+import { PRODUCT_NAME } from '@/utils/branding';
 import { Card } from '@/components/Card';
 import { Button } from '@/components/Button';
 import { Loading } from '@/components/Loading';
-import { NetworkStatus } from '@/components/NetworkStatus';
 import { OfferCard } from '@/components/OfferCard';
 import { NeedCard } from '@/components/NeedCard';
 import { ProposalCard } from '@/components/ProposalCard';
 import { EmptyState } from '@/components/EmptyState';
-import { Gift, Heart, ArrowLeftRight, Package, AlertCircle } from 'lucide-react';
+import { Gift, Heart, ArrowLeftRight, Package, AlertCircle, Siren } from 'lucide-react';
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -33,8 +31,6 @@ export function HomePage() {
   const { data: offers, isLoading: offersLoading } = useOffers();
   const { data: needs, isLoading: needsLoading } = useNeeds();
   const { data: exchanges, isLoading: exchangesLoading } = useExchanges();
-  const { data: networkStatus } = useNetworkStatus();
-  const { data: bundleStats } = useBundleStats();
   const { data: proposals } = useProposals('pending');
 
   const recentOffers = offers?.slice(0, 3) || [];
@@ -46,12 +42,26 @@ export function HomePage() {
       {/* Header */}
       <div className="text-center px-2">
         <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold text-gray-900 mb-2">
-          Welcome to Solarpunk Mesh
+          Welcome to {PRODUCT_NAME}
         </h1>
         <p className="text-base sm:text-lg text-gray-600 max-w-2xl mx-auto">
           A gift economy network for resilient communities
         </p>
       </div>
+
+      {/* Emergency - one tap, always visible */}
+      <Link
+        to="/rapid-response"
+        className="block bg-red-600 hover:bg-red-700 text-white rounded-xl p-4 transition-colors focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
+      >
+        <div className="flex items-center gap-3">
+          <Siren className="w-6 h-6 flex-shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="font-semibold">Need help right now?</p>
+            <p className="text-sm text-red-100">Reach the rapid response team</p>
+          </div>
+        </div>
+      </Link>
 
       {/* Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -84,7 +94,7 @@ export function HomePage() {
       </div>
 
       {/* Stats Overview */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <Card>
           <div className="flex items-center gap-3">
             <Gift className="w-8 h-8 text-solarpunk-600" />
@@ -118,26 +128,7 @@ export function HomePage() {
             </div>
           </div>
         </Card>
-        <Card>
-          <div className="flex items-center gap-3">
-            <Package className="w-8 h-8 text-orange-600" />
-            <div>
-              <p className="text-sm text-gray-600">Bundles Pending</p>
-              <p className="text-2xl font-bold text-gray-900">
-                {bundleStats?.total_pending || 0}
-              </p>
-            </div>
-          </div>
-        </Card>
       </div>
-
-      {/* Network Status */}
-      {networkStatus && (
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">Network Status</h2>
-          <NetworkStatus status={networkStatus} />
-        </div>
-      )}
 
       {/* Pending AI Proposals */}
       {pendingProposals.length > 0 && (

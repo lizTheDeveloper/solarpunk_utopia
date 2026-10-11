@@ -1,5 +1,7 @@
 import { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Navigation } from './Navigation';
+import { PRODUCT_NAME } from '@/utils/branding';
 
 interface LayoutProps {
   children: ReactNode;
@@ -23,18 +25,15 @@ export function Layout({ children }: LayoutProps) {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <p className="text-xs sm:text-sm text-gray-600 text-center md:text-left">
-              Solarpunk Mesh Network - A gift economy for resilient communities
+              {PRODUCT_NAME} - A gift economy for resilient communities
             </p>
             <nav className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm text-gray-600" aria-label="Footer navigation">
-              <a href="#" className="hover:text-solarpunk-600 transition-colors focus:outline-none focus:ring-2 focus:ring-solarpunk-500 focus:ring-offset-2 rounded">
-                About
-              </a>
-              <a href="#" className="hover:text-solarpunk-600 transition-colors focus:outline-none focus:ring-2 focus:ring-solarpunk-500 focus:ring-offset-2 rounded">
-                Docs
-              </a>
-              <a href="#" className="hover:text-solarpunk-600 transition-colors focus:outline-none focus:ring-2 focus:ring-solarpunk-500 focus:ring-offset-2 rounded">
+              <Link
+                to="/communities"
+                className="hover:text-solarpunk-600 transition-colors focus:outline-none focus:ring-2 focus:ring-solarpunk-500 focus:ring-offset-2 rounded"
+              >
                 Community
-              </a>
+              </Link>
             </nav>
           </div>
         </div>
