@@ -19,6 +19,8 @@ from nacl.public import PrivateKey, PublicKey, Box
 from nacl.encoding import Base64Encoder
 import json
 
+from app.database.group_repository import GroupRepository
+
 logger = logging.getLogger(__name__)
 
 
@@ -31,10 +33,16 @@ class GroupFormationService:
     - Member public keys for invitation
     - Parent group reference (if nested)
     - Provisioned resources (inventory, chat channel)
+    - Fission (split) and fusion protocols
+
+    When constructed with a GroupRepository (the API always does), group
+    state is persisted on this node: membership can be verified for
+    authorization and the stored shared key is authoritative.
     """
 
-    def __init__(self):
+    def __init__(self, repo: Optional[GroupRepository] = None):
         self.min_group_size = 3  # Minimum 3 people for a "commune" (not a couple)
+        self.repo = repo
         logger.info("GroupFormationService initialized")
 
     def generate_group_key(self) -> bytes:
@@ -51,7 +59,8 @@ class GroupFormationService:
         founder_keys: List[Dict],
         group_name: str,
         parent_group_id: Optional[str] = None,
-        metadata: Optional[Dict] = None
+        metadata: Optional[Dict] = None,
+        formation_method: str = "physical_key_exchange"
     ) -> Dict:
         """
         Create a new group via physical key exchange.
@@ -61,6 +70,7 @@ class GroupFormationService:
             group_name: Human-readable name for the group
             parent_group_id: Optional parent group (for nested groups)
             metadata: Optional group metadata
+            formation_method: How the group was formed (recorded in the registry)
 
         Returns:
             dict with group info including shared key
@@ -99,6 +109,20 @@ class GroupFormationService:
             },
             "nesting_level": self._compute_nesting_level(parent_group_id),
         }
+
+        # Persist on this node so membership/keys can be verified later.
+        # Founders are the group's collective stewards.
+        if self.repo is not None:
+            self.repo.save_group(
+                group_id=group_id,
+                name=group_name,
+                shared_key=group["shared_key"],
+                members={k["user_id"]: "steward" for k in founder_keys},
+                parent_group_id=parent_group_id,
+                formation_method=formation_method,
+                status="active",
+                metadata=metadata or {},
+            )
 
         logger.info(
             f"Created group '{group_name}' (id: {group_id}) "
@@ -199,6 +223,10 @@ class GroupFormationService:
             encrypted_key,
             encoder=Base64Encoder
         )
+
+        # The invitee is now a member of the group (if this node tracks it).
+        if self.repo is not None:
+            self.repo.add_member(invitation["group_id"], invitee_user_id, role="member")
 
         logger.info(
             f"User {invitee_user_id} accepted invitation to group {invitation['group_id']}"
@@ -360,6 +388,10 @@ class GroupFormationService:
             if checksum != expected_checksum:
                 raise ValueError("Checksum verification failed - invalid OTP")
 
+            # The joiner is now a member of the group (if this node tracks it).
+            if self.repo is not None:
+                self.repo.add_member(token["group_id"], joiner_user_id, role="member")
+
             logger.info(
                 f"User {joiner_user_id} joined group {token['group_id']} via QR+OTP"
             )
@@ -402,7 +434,8 @@ class GroupFormationService:
                 "inherit_parent_trust": True,
                 "inherit_parent_members": inherit_members,
                 "subsidiarity_enforced": True,  # Parent can't see child's private data
-            }
+            },
+            formation_method="nested_subgroup",
         )
 
         logger.info(
@@ -463,6 +496,21 @@ class GroupFormationService:
             f"Merging groups {group_a_id} and {group_b_id} "
             f"into new group '{merged_name}' (id: {merged_id})"
         )
+
+        # Persist the fusion: the merged group inherits both parents' members
+        # (with their roles) so the new group is real, not a dict in the air.
+        if self.repo is not None and self.repo.group_exists(group_a_id) and self.repo.group_exists(group_b_id):
+            members = self.repo.get_member_roles(group_a_id)
+            members.update(self.repo.get_member_roles(group_b_id))
+            self.repo.save_group(
+                group_id=merged_id,
+                name=merged_name,
+                shared_key=merged_group["shared_key"],
+                members=members,
+                formation_method="group_fusion",
+                status=merged_group["status"],
+                metadata={"parent_groups": [group_a_id, group_b_id]},
+            )
 
         return merged_group
 
@@ -533,5 +581,23 @@ class GroupFormationService:
             f"Split group {original_group_id}: "
             f"{len(departing_member_ids)} members forming new group '{new_group_name}'"
         )
+
+        # Persist the fission on this node: the new group is real, the
+        # departing members leave the original group, and the original
+        # group's key is rotated (the old key is no longer valid here).
+        if self.repo is not None and self.repo.group_exists(original_group_id):
+            self.repo.save_group(
+                group_id=new_group_id,
+                name=new_group_name,
+                shared_key=new_group["shared_key"],
+                members={u: "steward" for u in departing_member_ids},
+                parent_group_id=original_group_id,
+                formation_method="group_fission",
+                status="active",
+                metadata={"secession_reason": secession_reason} if secession_reason else {},
+            )
+            for user_id in departing_member_ids:
+                self.repo.remove_member(original_group_id, user_id)
+            self.repo.set_group_key(original_group_id, split_result["original_group_new_key"])
 
         return split_result

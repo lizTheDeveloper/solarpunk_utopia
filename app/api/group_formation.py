@@ -2,7 +2,19 @@
 Group Formation Protocol API
 
 Fractal group formation with physical key exchange, nesting, and fission/fusion.
+
+Authorization (GAP-160): every endpoint requires a logged-in caller, and the
+caller is the actor -- user ids supplied in the request body are never trusted.
+Groups formed on this node are persisted (GroupRepository) so membership can be
+verified; group actions fail closed for groups this node does not know:
+- create / create-nested: the caller must be one of the founding members
+- invite / qr-formation: the caller must be a member of the group
+- accept-invitation / qr-join: the caller must be the named invitee/joiner
+- merge: the caller must be a founding steward of BOTH groups
+- split: the caller must be a founding steward of the group
 """
+import os
+
 from app.auth.models import User
 from app.auth.middleware import require_auth
 
@@ -13,12 +25,70 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
 from ..services.group_formation_service import GroupFormationService
+from ..database.group_repository import GroupRepository
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/group-formation", tags=["group-formation"])
 
-# Global service instance
-group_service = GroupFormationService()
+
+def get_group_service() -> GroupFormationService:
+    """Group formation service backed by this node's group registry."""
+    db_path = os.getenv("DATABASE_PATH", "data/valueflows.db")
+    return GroupFormationService(GroupRepository(db_path))
+
+
+def _require_repo(service: GroupFormationService) -> GroupRepository:
+    repo = service.repo
+    if repo is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Group registry unavailable on this node",
+        )
+    return repo
+
+
+def _require_caller(current_user: User, claimed_user_id: str) -> None:
+    """The acting user must be the authenticated caller, not a body field."""
+    if claimed_user_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="The acting user must be the authenticated caller",
+        )
+
+
+def _require_group(repo: GroupRepository, group_id: str) -> None:
+    if not repo.group_exists(group_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Group not found on this node",
+        )
+
+
+def _require_member(repo: GroupRepository, group_id: str, user_id: str) -> None:
+    _require_group(repo, group_id)
+    if not repo.is_member(group_id, user_id):
+        raise HTTPException(
+            status_code=403,
+            detail="You must be a member of this group to perform this action",
+        )
+
+
+def _require_steward(repo: GroupRepository, group_id: str, user_id: str) -> None:
+    _require_group(repo, group_id)
+    if repo.get_role(group_id, user_id) != "steward":
+        raise HTTPException(
+            status_code=403,
+            detail="You must be a founding steward of this group to perform this action",
+        )
+
+
+def _require_known_group_key(repo: GroupRepository, group_id: str, shared_key: str) -> None:
+    _require_group(repo, group_id)
+    if not repo.verify_group_key(group_id, shared_key):
+        raise HTTPException(
+            status_code=403,
+            detail="Group key does not match the group on this node",
+        )
 
 
 class FounderKey(BaseModel):
@@ -110,16 +180,28 @@ class SplitGroupRequest(BaseModel):
 
 
 @router.post("/create", response_model=GroupResponse)
-async def create_group(request: CreateGroupRequest, _caller: User = Depends(require_auth)):
+async def create_group(
+    request: CreateGroupRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Create a new group via physical key exchange.
 
     Requires minimum 3 founding members (commune, not couple).
     Each founder provides their public key for future invitations.
+    The caller must be one of the founding members.
 
     Returns:
         Group info including shared symmetric key
     """
+    founder_ids = {fk.user_id for fk in request.founder_keys}
+    if current_user.id not in founder_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="You must be one of the founding members to create this group",
+        )
+
     try:
         from nacl.encoding import Base64Encoder
 
@@ -132,7 +214,7 @@ async def create_group(request: CreateGroupRequest, _caller: User = Depends(requ
             for fk in request.founder_keys
         ]
 
-        group = group_service.create_initial_group(
+        group = service.create_initial_group(
             founder_keys=founder_keys,
             group_name=request.group_name,
             parent_group_id=request.parent_group_id,
@@ -149,19 +231,29 @@ async def create_group(request: CreateGroupRequest, _caller: User = Depends(requ
 
 
 @router.post("/invite")
-async def create_invitation(request: InvitationRequest, _caller: User = Depends(require_auth)):
+async def create_invitation(
+    request: InvitationRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Create encrypted invitation for new member.
 
     Uses NaCl Box to encrypt group key from inviter to invitee.
+    The caller must be a member of the group and acts as themselves.
 
     Returns:
         Encrypted invitation dict
     """
+    repo = _require_repo(service)
+    _require_caller(current_user, request.inviter_user_id)
+    _require_member(repo, request.group_id, current_user.id)
+    _require_known_group_key(repo, request.group_id, request.group_shared_key)
+
     try:
         from nacl.encoding import Base64Encoder
 
-        invitation = group_service.create_formation_invitation(
+        invitation = service.create_formation_invitation(
             group_id=request.group_id,
             inviter_user_id=request.inviter_user_id,
             inviter_private_key=Base64Encoder.decode(request.inviter_private_key.encode('utf-8')),
@@ -177,17 +269,25 @@ async def create_invitation(request: InvitationRequest, _caller: User = Depends(
 
 
 @router.post("/accept-invitation")
-async def accept_invitation(request: AcceptInvitationRequest, _caller: User = Depends(require_auth)):
+async def accept_invitation(
+    request: AcceptInvitationRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Accept group invitation and decrypt group key.
+
+    The caller must be the invitee named in the request.
 
     Returns:
         Decrypted group shared key (Base64 encoded)
     """
+    _require_caller(current_user, request.invitee_user_id)
+
     try:
         from nacl.encoding import Base64Encoder
 
-        group_key = group_service.accept_invitation(
+        group_key = service.accept_invitation(
             invitation=request.invitation,
             invitee_user_id=request.invitee_user_id,
             invitee_private_key=Base64Encoder.decode(request.invitee_private_key.encode('utf-8')),
@@ -206,19 +306,30 @@ async def accept_invitation(request: AcceptInvitationRequest, _caller: User = De
 
 
 @router.post("/qr-formation")
-async def generate_qr_token(request: QRFormationRequest, _caller: User = Depends(require_auth)):
+async def generate_qr_token(
+    request: QRFormationRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Generate QR code token for physical group formation.
+
+    The caller must be a member of the group and acts as themselves.
 
     Returns QR data and one-time password (OTP) for display/verbal sharing.
 
     Returns:
         dict with qr_token and otp
     """
+    repo = _require_repo(service)
+    _require_caller(current_user, request.inviter_user_id)
+    _require_member(repo, request.group_id, current_user.id)
+    _require_known_group_key(repo, request.group_id, request.group_shared_key)
+
     try:
         from nacl.encoding import Base64Encoder
 
-        qr_token, otp = group_service.generate_qr_formation_token(
+        qr_token, otp = service.generate_qr_formation_token(
             group_id=request.group_id,
             inviter_user_id=request.inviter_user_id,
             group_shared_key=Base64Encoder.decode(request.group_shared_key.encode('utf-8')),
@@ -238,17 +349,25 @@ async def generate_qr_token(request: QRFormationRequest, _caller: User = Depends
 
 
 @router.post("/qr-join")
-async def join_via_qr(request: QRJoinRequest, _caller: User = Depends(require_auth)):
+async def join_via_qr(
+    request: QRJoinRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Scan QR code and join group using OTP.
+
+    The caller must be the joiner named in the request.
 
     Returns:
         Decrypted group shared key
     """
+    _require_caller(current_user, request.joiner_user_id)
+
     try:
         from nacl.encoding import Base64Encoder
 
-        group_key = group_service.scan_qr_and_join(
+        group_key = service.scan_qr_and_join(
             qr_token=request.qr_token,
             otp=request.otp,
             joiner_user_id=request.joiner_user_id
@@ -256,7 +375,7 @@ async def join_via_qr(request: QRJoinRequest, _caller: User = Depends(require_au
 
         return {
             "group_shared_key": Base64Encoder.encode(group_key).decode('utf-8'),
-            "joined_at": group_service._get_current_timestamp()
+            "joined_at": service._get_current_timestamp()
         }
 
     except ValueError as e:
@@ -267,16 +386,33 @@ async def join_via_qr(request: QRJoinRequest, _caller: User = Depends(require_au
 
 
 @router.post("/create-nested", response_model=GroupResponse)
-async def create_nested_group(request: NestedGroupRequest, _caller: User = Depends(require_auth)):
+async def create_nested_group(
+    request: NestedGroupRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Create nested subgroup within parent group.
 
     Implements subsidiarity: child has privacy from parent,
     but inherits parent's trusted roots.
 
+    The caller must be a founding member of the subgroup and a member
+    of the parent group (which must be known to this node).
+
     Returns:
         Subgroup info
     """
+    repo = _require_repo(service)
+    founder_ids = {fk.user_id for fk in request.founder_keys}
+    if current_user.id not in founder_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="You must be one of the founding members to create this subgroup",
+        )
+    _require_member(repo, request.parent_group_id, current_user.id)
+    _require_known_group_key(repo, request.parent_group_id, request.parent_group_key)
+
     try:
         from nacl.encoding import Base64Encoder
 
@@ -288,7 +424,7 @@ async def create_nested_group(request: NestedGroupRequest, _caller: User = Depen
             for fk in request.founder_keys
         ]
 
-        subgroup = group_service.create_nested_group(
+        subgroup = service.create_nested_group(
             parent_group_id=request.parent_group_id,
             parent_group_key=Base64Encoder.decode(request.parent_group_key.encode('utf-8')),
             founder_keys=founder_keys,
@@ -306,19 +442,31 @@ async def create_nested_group(request: NestedGroupRequest, _caller: User = Depen
 
 
 @router.post("/merge")
-async def merge_groups(request: MergeGroupsRequest, _caller: User = Depends(require_auth)):
+async def merge_groups(
+    request: MergeGroupsRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Merge two groups into new federated group (fusion).
 
     Both groups' members must consent if consensus_required=True.
+    The caller must be a founding steward of BOTH groups and must
+    present each group's real key.
 
     Returns:
         Merged group info
     """
+    repo = _require_repo(service)
+    _require_steward(repo, request.group_a_id, current_user.id)
+    _require_steward(repo, request.group_b_id, current_user.id)
+    _require_known_group_key(repo, request.group_a_id, request.group_a_key)
+    _require_known_group_key(repo, request.group_b_id, request.group_b_key)
+
     try:
         from nacl.encoding import Base64Encoder
 
-        merged = group_service.merge_groups(
+        merged = service.merge_groups(
             group_a_id=request.group_a_id,
             group_a_key=Base64Encoder.decode(request.group_a_key.encode('utf-8')),
             group_b_id=request.group_b_id,
@@ -335,20 +483,31 @@ async def merge_groups(request: MergeGroupsRequest, _caller: User = Depends(requ
 
 
 @router.post("/split")
-async def split_group(request: SplitGroupRequest, _caller: User = Depends(require_auth)):
+async def split_group(
+    request: SplitGroupRequest,
+    current_user: User = Depends(require_auth),
+    service: GroupFormationService = Depends(get_group_service),
+):
     """
     Split group into two (fission/secession).
 
     Departing members form new group. Original group continues
     with new shared key.
 
+    The caller must be a founding steward of the group and must
+    present its real key.
+
     Returns:
         dict with new_group and original_group_new_key
     """
+    repo = _require_repo(service)
+    _require_steward(repo, request.original_group_id, current_user.id)
+    _require_known_group_key(repo, request.original_group_id, request.original_group_key)
+
     try:
         from nacl.encoding import Base64Encoder
 
-        result = group_service.split_group(
+        result = service.split_group(
             original_group_id=request.original_group_id,
             original_group_key=Base64Encoder.decode(request.original_group_key.encode('utf-8')),
             departing_member_ids=request.departing_member_ids,
