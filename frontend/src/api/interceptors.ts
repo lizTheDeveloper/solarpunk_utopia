@@ -44,8 +44,12 @@ export function assertSafePath(url: string): void {
   // resolves dot segments and rewrites backslashes. Any change means the
   // path was not what it looked like. Encoded dots/slashes are refused too,
   // because servers and proxies may decode them later.
-  const resolved = new URL(raw, 'http://local.invalid/').pathname;
-  const plain = /^https?:\/\//i.test(raw) ? new URL(raw).pathname : raw;
+  // Compare the path text exactly as written against what the parser makes
+  // of the same string (never parser output against parser output).
+  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  const writtenPath = absolute ? raw.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '') || '/' : raw;
+  const resolved = absolute ? new URL(raw).pathname : new URL(raw, 'http://local.invalid/').pathname;
+  const plain = writtenPath;
   if (
     /[\u0000-\u0020\u007f\\]/.test(raw) ||
     /%(2e|2f|5c|00|09|0a|0d)/i.test(raw) ||

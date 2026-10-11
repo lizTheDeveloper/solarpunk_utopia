@@ -40,9 +40,12 @@ describe('assertSafePath', () => {
     const { assertSafePath } = await import('./interceptors');
     expect(() => assertSafePath('/api/cells/abc-123?x=1')).not.toThrow();
     expect(() => assertSafePath('/api/vf/listings')).not.toThrow();
+    expect(() => assertSafePath('http://localhost:8000/node/config/status')).not.toThrow();
+    expect(() => assertSafePath('http://localhost:8000')).not.toThrow();
   });
   it.each(['/api/cells/../auth/set-password', '/api/cells/..', '/api/x/%2e%2e/y', '/api/x/a%2Fb', '/api/x/a\\b',
-     '/api/x/.\t./auth', '/api/x/.\n./auth', '/api/x/./y', '/api/x/ ../y', '/api/x/%09', '//evil.example/api'])(
+     '/api/x/.\t./auth', '/api/x/.\n./auth', '/api/x/./y', '/api/x/ ../y', '/api/x/%09', '//evil.example/api',
+     'http://localhost:8000/api/x/../auth', 'http://localhost:8000/api/x/%2e%2e/auth', 'http://localhost:8000/api/./x'])(
     'refuses %s',
     async (bad) => {
       const { assertSafePath } = await import('./interceptors');
