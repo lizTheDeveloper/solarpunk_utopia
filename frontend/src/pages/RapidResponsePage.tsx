@@ -78,6 +78,7 @@ const RapidResponsePage: React.FC = () => {
   const [description, setDescription] = useState('');
   const [peopleAffected, setPeopleAffected] = useState<string>('');
   const [includeCoordinates, setIncludeCoordinates] = useState(false);
+  const [coordinates, setCoordinates] = useState<{ lat: number; lon: number } | null>(null);
   const [confirmTrigger, setConfirmTrigger] = useState(false);
 
   // Respond modal state
@@ -181,7 +182,8 @@ const RapidResponsePage: React.FC = () => {
           location_hint: locationHint,
           description: description,
           people_affected: peopleAffected ? parseInt(peopleAffected) : null,
-          include_coordinates: includeCoordinates
+          include_coordinates: includeCoordinates,
+          coordinates: includeCoordinates ? coordinates : null
         })
       });
 
@@ -296,7 +298,31 @@ const RapidResponsePage: React.FC = () => {
     setDescription('');
     setPeopleAffected('');
     setIncludeCoordinates(false);
+    setCoordinates(null);
     setConfirmTrigger(false);
+  };
+
+  const handleIncludeCoordinates = (checked: boolean) => {
+    setIncludeCoordinates(checked);
+    if (!checked) {
+      setCoordinates(null);
+      return;
+    }
+    // The server never invents a fix: if the device has no GPS, we say so and
+    // send the alert without coordinates (honest null, never a fake value).
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast.error('GPS is not available on this device — the alert will be sent without coordinates.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setCoordinates({ lat: position.coords.latitude, lon: position.coords.longitude });
+      },
+      () => {
+        toast.error('Could not get your location — the alert will be sent without coordinates.');
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+    );
   };
 
   const resetRespondForm = () => {
@@ -564,7 +590,7 @@ const RapidResponsePage: React.FC = () => {
                 <input
                   type="checkbox"
                   checked={includeCoordinates}
-                  onChange={(e) => setIncludeCoordinates(e.target.checked)}
+                  onChange={(e) => handleIncludeCoordinates(e.target.checked)}
                   className="mr-2"
                 />
                 <span className="text-sm">Include GPS coordinates (only if safe)</span>

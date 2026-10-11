@@ -162,3 +162,127 @@ describe('GAP-154 RapidResponsePage cell derivation', () => {
     ).toBeDisabled();
   });
 });
+
+describe('GAP-143 RapidResponsePage GPS coordinates', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  let geolocationMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.mocked(useAuth).mockReturnValue({
+      user: FAKE_USER,
+      token: 'test-token',
+      loading: false,
+      isAuthenticated: true,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    });
+
+    mockGet.mockResolvedValue({
+      data: [{ id: 'cell-abc-123', name: 'Test Cell' }],
+    });
+
+    geolocationMock = vi.fn();
+    Object.defineProperty(window.navigator, 'geolocation', {
+      value: { getCurrentPosition: geolocationMock },
+      configurable: true,
+    });
+
+    fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/rapid-response/alerts/active/')) {
+        return jsonResponse({ alerts: [] });
+      }
+      if (url === '/api/rapid-response/alerts/trigger') {
+        return jsonResponse({ id: 'alert-1', status: 'active' }, 201);
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function openFilledTriggerModal() {
+    renderPage();
+    await screen.findByText('No active alerts. Stay vigilant.');
+
+    fireEvent.click(screen.getByRole('button', { name: /EMERGENCY ALERT/ }));
+
+    fireEvent.change(screen.getByPlaceholderText(/7th & Main/), {
+      target: { value: '7th & Main, downtown' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Brief description/), {
+      target: { value: 'ICE raid in progress' },
+    });
+  }
+
+  async function triggerBody(): Promise<Record<string, unknown>> {
+    fireEvent.click(screen.getByRole('button', { name: /TRIGGER ALERT/ }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url) === '/api/rapid-response/alerts/trigger')
+      ).toBe(true);
+    });
+    const triggerCall = fetchMock.mock.calls.find(
+      ([url]) => String(url) === '/api/rapid-response/alerts/trigger'
+    )!;
+    return JSON.parse(String((triggerCall[1] as RequestInit).body));
+  }
+
+  it('asks the device for a GPS fix when the checkbox is enabled and sends the fix', async () => {
+    geolocationMock.mockImplementation((success: (pos: unknown) => void) => {
+      success({ coords: { latitude: 37.77, longitude: -122.42 } });
+    });
+
+    await openFilledTriggerModal();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Include GPS coordinates/ }));
+
+    expect(geolocationMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /I confirm this is a real emergency/ })
+    );
+
+    const body = await triggerBody();
+    expect(body.include_coordinates).toBe(true);
+    expect(body.coordinates).toEqual({ lat: 37.77, lon: -122.42 });
+  });
+
+  it('sends coordinates null when the device has no GPS fix (honest, never a fake value)', async () => {
+    geolocationMock.mockImplementation(
+      (_success: (pos: unknown) => void, error: (err: unknown) => void) => {
+        error(new Error('unavailable'));
+      }
+    );
+
+    await openFilledTriggerModal();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Include GPS coordinates/ }));
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /I confirm this is a real emergency/ })
+    );
+
+    const body = await triggerBody();
+    expect(body.include_coordinates).toBe(true);
+    expect(body.coordinates).toBeNull();
+  });
+
+  it('does not send coordinates when the checkbox is left unchecked', async () => {
+    await openFilledTriggerModal();
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /I confirm this is a real emergency/ })
+    );
+
+    const body = await triggerBody();
+    expect(body.include_coordinates).toBe(false);
+    expect(body.coordinates).toBeNull();
+    expect(geolocationMock).not.toHaveBeenCalled();
+  });
+});

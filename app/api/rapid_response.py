@@ -41,6 +41,11 @@ class TriggerAlertRequest(BaseModel):
         default=False,
         description="Include GPS coordinates? (OPSEC: only if safe)"
     )
+    coordinates: Optional[dict] = Field(
+        default=None,
+        description="Device GPS coordinates {lat, lon} captured by the client. "
+                    "Only honoured when include_coordinates is true."
+    )
 
 
 class RespondToAlertRequest(BaseModel):
@@ -90,6 +95,28 @@ class CreateReviewRequest(BaseModel):
 
 # ===== Dependency Injection =====
 
+def _validate_coordinates(coordinates: dict) -> dict:
+    """Validate client-supplied GPS coordinates before storing them.
+
+    Raises 422 on anything that is not a plausible {lat, lon} pair, so
+    malformed payloads are rejected instead of stored as garbage.
+    """
+    try:
+        lat = float(coordinates.get("lat"))
+        lon = float(coordinates.get("lon"))
+    except (AttributeError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=422,
+            detail="coordinates must be an object with numeric 'lat' and 'lon'",
+        )
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        raise HTTPException(
+            status_code=422,
+            detail="coordinates out of range: lat must be within [-90, 90], lon within [-180, 180]",
+        )
+    return {"lat": lat, "lon": lon}
+
+
 def get_rapid_response_service() -> RapidResponseService:
     """Get rapid response service instance."""
     return RapidResponseService(db_path="data/solarpunk.db")
@@ -126,11 +153,12 @@ async def trigger_alert(
     trust_score = trust_service.compute_trust_score(user_id)
     user_trust = trust_score.computed_trust
 
-    # TODO: Get coordinates if requested
+    # Coordinates come from the caller's device (client-side GPS). The server
+    # never invents them: if the caller did not supply real coordinates, the
+    # alert is stored without any (honest None, not a fake fix).
     coordinates = None
-    if request.include_coordinates:
-        # In production, get from device GPS
-        coordinates = None
+    if request.include_coordinates and request.coordinates is not None:
+        coordinates = _validate_coordinates(request.coordinates)
 
     try:
         alert = await service.create_alert(
@@ -212,6 +240,7 @@ async def get_alert_detail(
             "reported_by": alert.reported_by,
             "cell_id": alert.cell_id,
             "location_hint": alert.location_hint,
+            "coordinates": alert.coordinates,
             "description": alert.description,
             "people_affected": alert.people_affected,
             "coordinator_id": alert.coordinator_id,
