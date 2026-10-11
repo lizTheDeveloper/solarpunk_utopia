@@ -106,6 +106,7 @@ export interface EconomicEvent {
   note?: string;
   agreement_id?: string;
   commitment_id?: string;
+  exchange_id?: string;
 }
 
 export interface Agreement {
@@ -198,6 +199,7 @@ export interface CreateEventRequest {
   note?: string;
   agreement_id?: string;
   commitment_id?: string;
+  exchange_id?: string;
 }
 
 export interface CreateExchangeRequest {

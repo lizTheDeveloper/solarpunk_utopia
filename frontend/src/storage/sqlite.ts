@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS listings (
     id TEXT PRIMARY KEY,
     listing_type TEXT NOT NULL CHECK(listing_type IN ('offer', 'need')),
     resource_spec_id TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
+    agent_id TEXT,  -- Nullable for anonymous gifts (GAP-61), parity with server schema
     location_id TEXT,
     quantity REAL NOT NULL DEFAULT 1.0,
     unit TEXT NOT NULL DEFAULT 'items',
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS listings (
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'fulfilled', 'expired', 'cancelled')),
     resource_instance_id TEXT,
     community_id TEXT,
+    visibility TEXT,  -- Per-listing visibility override; NULL = use sharing preference
     created_at TEXT NOT NULL,
     updated_at TEXT,
     author TEXT,
@@ -235,10 +236,33 @@ export class LocalDatabase {
       // Run schema
       await this.db.execute(SCHEMA);
 
+      // Migrate databases created before newer columns existed
+      // (CREATE TABLE IF NOT EXISTS does not alter existing tables).
+      await this.migrate();
+
       console.log('Local database initialized');
     } catch (error) {
       console.error('Failed to initialize database:', error);
       throw error;
+    }
+  }
+
+  private async migrate(): Promise<void> {
+    // Add columns missing from databases created by older schema versions.
+    const columnMigrations: Array<[table: string, column: string, def: string]> = [
+      ['listings', 'visibility', 'TEXT'],
+    ];
+
+    for (const [table, column, def] of columnMigrations) {
+      try {
+        await this.db?.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+      } catch (error: any) {
+        const message = String(error?.message ?? error);
+        if (!message.includes('duplicate column')) {
+          throw error;
+        }
+        // Column already present - nothing to do
+      }
     }
   }
 

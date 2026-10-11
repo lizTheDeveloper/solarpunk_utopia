@@ -119,7 +119,7 @@ export class AdaptiveValueFlowsAPI {
   private isOnline = navigator.onLine;
   private preferLocal = false; // Set to true to prefer local storage even when online
 
-  constructor() {
+  constructor(localAPI?: LocalValueFlowsAPI) {
     // Listen for online/offline events
     window.addEventListener('online', () => {
       this.isOnline = true;
@@ -131,8 +131,13 @@ export class AdaptiveValueFlowsAPI {
       console.log('Network: offline');
     });
 
-    // Initialize local API
-    this.initializeLocalAPI();
+    // Initialize local API (or use the injected implementation, which
+    // already has an initialized database)
+    if (localAPI) {
+      this.localAPI = localAPI;
+    } else {
+      this.initializeLocalAPI();
+    }
   }
 
   private async initializeLocalAPI() {
@@ -155,6 +160,23 @@ export class AdaptiveValueFlowsAPI {
     return this.preferLocal || !this.isOnline;
   }
 
+  /**
+   * Cache a record fetched/created from the online API into local storage so
+   * it survives loss of connectivity. A failure to cache does not fail the
+   * online operation itself - the server still has the record - but it is
+   * logged because offline reads will then miss the data.
+   */
+  private async syncToLocal(
+    operation: (local: LocalValueFlowsAPI) => Promise<void>
+  ): Promise<void> {
+    try {
+      const local = await this.ensureLocalAPI();
+      await operation(local);
+    } catch (error) {
+      console.warn('Failed to sync online data to local storage:', error);
+    }
+  }
+
   // ============================================================================
   // AGENTS
   // ============================================================================
@@ -167,8 +189,7 @@ export class AdaptiveValueFlowsAPI {
 
     try {
       const agents = await this.onlineAPI.getAgents();
-      // Sync to local storage
-      // TODO: implement sync
+      await this.syncToLocal((local) => local.syncAgents(agents));
       return agents;
     } catch (error) {
       console.warn('Online API failed, falling back to local:', error);
@@ -198,7 +219,7 @@ export class AdaptiveValueFlowsAPI {
     if (this.isOnline) {
       try {
         const created = await this.onlineAPI.createAgent(agent);
-        // TODO: sync to local
+        await this.syncToLocal((local) => local.syncAgent(created));
         return created;
       } catch (error) {
         console.warn('Online API failed, saving locally:', error);
@@ -254,7 +275,9 @@ export class AdaptiveValueFlowsAPI {
     }
 
     try {
-      return await this.onlineAPI.getListings(type);
+      const listings = await this.onlineAPI.getListings(type);
+      await this.syncToLocal((local) => local.syncListings(listings));
+      return listings;
     } catch (error) {
       console.warn('Online API failed, falling back to local:', error);
       const local = await this.ensureLocalAPI();
@@ -283,7 +306,7 @@ export class AdaptiveValueFlowsAPI {
     if (this.isOnline) {
       try {
         const created = await this.onlineAPI.createListing(request);
-        // TODO: sync to local
+        await this.syncToLocal((local) => local.syncListing(created));
         return created;
       } catch (error) {
         console.warn('Online API failed, saving locally:', error);
@@ -300,7 +323,7 @@ export class AdaptiveValueFlowsAPI {
     if (this.isOnline) {
       try {
         const updated = await this.onlineAPI.updateListing(id, updates);
-        // TODO: sync to local
+        await this.syncToLocal((localAPI) => localAPI.syncListing(updated));
         return updated;
       } catch (error) {
         console.warn('Online API failed, updating locally:', error);
@@ -341,7 +364,9 @@ export class AdaptiveValueFlowsAPI {
     }
 
     try {
-      return await this.onlineAPI.getExchanges(agentId);
+      const exchanges = await this.onlineAPI.getExchanges(agentId);
+      await this.syncToLocal((local) => local.syncExchanges(exchanges));
+      return exchanges;
     } catch (error) {
       console.warn('Online API failed, falling back to local:', error);
       const local = await this.ensureLocalAPI();
@@ -355,7 +380,7 @@ export class AdaptiveValueFlowsAPI {
     if (this.isOnline) {
       try {
         const created = await this.onlineAPI.createExchange(request);
-        // TODO: sync to local
+        await this.syncToLocal((localAPI) => localAPI.syncExchange(created));
         return created;
       } catch (error) {
         console.warn('Online API failed, saving locally:', error);
@@ -392,7 +417,9 @@ export class AdaptiveValueFlowsAPI {
     if (this.isOnline) {
       try {
         const created = await this.onlineAPI.createEvent(request);
-        // TODO: sync to local
+        await this.syncToLocal((localAPI) =>
+          localAPI.syncEvent(created, request.exchange_id)
+        );
         return created;
       } catch (error) {
         console.warn('Online API failed, saving locally:', error);

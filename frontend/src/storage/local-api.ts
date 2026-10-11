@@ -16,8 +16,8 @@ import type {
 export class LocalValueFlowsAPI {
   private db: LocalDatabase | null = null;
 
-  async initialize(): Promise<void> {
-    this.db = await getDatabase();
+  async initialize(db?: LocalDatabase): Promise<void> {
+    this.db = db ?? (await getDatabase());
   }
 
   private ensureDb(): LocalDatabase {
@@ -152,6 +152,8 @@ export class LocalValueFlowsAPI {
         note: row.description,
         image_url: row.image_url,
         status: row.status,
+        community_id: row.community_id,
+        visibility: row.visibility,
         created_at: row.created_at,
         updated_at: row.updated_at,
       });
@@ -192,6 +194,8 @@ export class LocalValueFlowsAPI {
       note: row.description,
       image_url: row.image_url,
       status: row.status,
+      community_id: row.community_id,
+      visibility: row.visibility,
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -493,6 +497,131 @@ export class LocalValueFlowsAPI {
       location: request.location,
       note: request.note,
     };
+  }
+
+  // ============================================================================
+  // ONLINE -> LOCAL SYNC
+  //
+  // Records that came FROM the online API are cached in the local database
+  // so that the same data is still available when the user goes offline or
+  // switches to local-first mode. These writes never queue a sync: the
+  // server is already the source of truth for these records.
+  // ============================================================================
+
+  async syncAgent(agent: Agent): Promise<void> {
+    const db = this.ensureDb();
+    await db.execute(
+      `INSERT OR REPLACE INTO agents
+         (id, name, agent_type, description, primary_location_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        agent.id,
+        agent.name,
+        agent.type,
+        agent.note || null,
+        agent.location || null,
+        agent.created_at || new Date().toISOString(),
+      ]
+    );
+  }
+
+  async syncAgents(agents: Agent[]): Promise<void> {
+    for (const agent of agents) {
+      await this.syncAgent(agent);
+    }
+  }
+
+  async syncListing(listing: Listing): Promise<void> {
+    const db = this.ensureDb();
+    await db.execute(
+      `INSERT OR REPLACE INTO listings (
+         id, listing_type, agent_id, resource_spec_id, quantity, unit,
+         location_id, available_from, available_until, title, description,
+         image_url, status, community_id, visibility, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        listing.id,
+        listing.listing_type,
+        listing.agent_id || null,
+        listing.resource_spec_id,
+        listing.quantity,
+        listing.unit,
+        listing.location_id || null,
+        listing.available_from || null,
+        listing.available_until || null,
+        listing.title || null,
+        listing.description || null,
+        listing.image_url || null,
+        listing.status,
+        listing.community_id || null,
+        listing.visibility || null,
+        listing.created_at || new Date().toISOString(),
+        listing.updated_at || null,
+      ]
+    );
+  }
+
+  async syncListings(listings: Listing[]): Promise<void> {
+    for (const listing of listings) {
+      await this.syncListing(listing);
+    }
+  }
+
+  async syncExchange(exchange: Exchange): Promise<void> {
+    const db = this.ensureDb();
+    await db.execute(
+      `INSERT OR REPLACE INTO exchanges (
+         id, provider_id, receiver_id, resource_spec_id, quantity, unit,
+         status, provider_completed, receiver_completed,
+         community_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        exchange.id,
+        exchange.provider_id,
+        exchange.receiver_id,
+        exchange.resource_specification_id,
+        exchange.quantity,
+        exchange.unit,
+        exchange.status,
+        exchange.provider_completed ? 1 : 0,
+        exchange.receiver_completed ? 1 : 0,
+        exchange.community_id || null,
+        exchange.created_at || new Date().toISOString(),
+        exchange.updated_at || null,
+      ]
+    );
+  }
+
+  async syncExchanges(exchanges: Exchange[]): Promise<void> {
+    for (const exchange of exchanges) {
+      await this.syncExchange(exchange);
+    }
+  }
+
+  async syncEvent(event: EconomicEvent, exchangeId?: string): Promise<void> {
+    const db = this.ensureDb();
+    await db.execute(
+      `INSERT OR REPLACE INTO events (
+         id, action, resource_spec_id, quantity, unit,
+         agent_id, to_agent_id, from_agent_id, location_id,
+         occurred_at, exchange_id, note, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        event.id,
+        event.action,
+        event.resource_specification_id || null,
+        event.quantity,
+        event.unit,
+        event.provider_id || event.receiver_id || '',
+        event.receiver_id || null,
+        event.provider_id || null,
+        event.location || null,
+        event.timestamp || new Date().toISOString(),
+        exchangeId || event.exchange_id || null,
+        event.note || null,
+        new Date().toISOString(),
+      ]
+    );
   }
 }
 
