@@ -14,12 +14,51 @@ Privacy-preserving: only hardware health data, no location or usage tracking.
 
 import logging
 import platform
+import subprocess
 import psutil
 from datetime import datetime, timedelta, UTC
 from typing import Dict, List, Optional
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+class IOErrorSource:
+    """Small interface for reading storage I/O error counts.
+
+    Implementations must return a real measured count, or None when no
+    measurement is possible. They must never invent a value.
+    """
+
+    name = "none"
+
+    def read(self) -> Optional[int]:
+        return None
+
+
+class DmesgIOErrorSource(IOErrorSource):
+    """Read I/O errors from the kernel ring buffer via dmesg(1).
+
+    Returns the count of I/O error lines, or None when dmesg cannot be
+    read (no permissions, platform without dmesg, binary missing).
+    """
+
+    name = "dmesg"
+
+    def read(self) -> Optional[int]:
+        try:
+            proc = subprocess.run(
+                ["dmesg"], capture_output=True, text=True, timeout=5
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        count = 0
+        for line in proc.stdout.splitlines():
+            if "i/o error" in line.lower():
+                count += 1
+        return count
 
 
 class MycelialHealthMonitorService:
@@ -30,10 +69,15 @@ class MycelialHealthMonitorService:
     Uses psutil for cross-platform metrics and Android-specific APIs when available.
     """
 
-    def __init__(self, db_path: str = "node_health.db"):
+    def __init__(
+        self,
+        db_path: str = "node_health.db",
+        io_error_source: Optional[IOErrorSource] = None,
+    ):
         self.db_path = db_path
         self.platform = platform.system()
         self.is_android = self.platform == "Linux" and Path("/system/build.prop").exists()
+        self.io_error_source = io_error_source if io_error_source is not None else DmesgIOErrorSource()
         logger.info(f"MycelialHealthMonitor initialized (platform: {self.platform}, android: {self.is_android})")
 
         # Health thresholds
@@ -155,9 +199,13 @@ class MycelialHealthMonitorService:
                 "timestamp": datetime.now(UTC).isoformat(),
             }
 
-            # Try to get I/O errors (Linux/Android)
-            if self.platform == "Linux":
-                health["io_errors"] = self._get_storage_io_errors()
+            # I/O errors from a real source; None means "cannot be
+            # measured on this node" and is reported as such, never as 0.
+            io_errors = self.io_error_source.read()
+            health["io_errors"] = io_errors
+            health["io_errors_source"] = (
+                self.io_error_source.name if io_errors is not None else "unavailable"
+            )
 
             # Assess health
             health["health_status"] = self._assess_storage_health(health)
@@ -168,22 +216,6 @@ class MycelialHealthMonitorService:
             logger.error(f"Error getting storage health: {e}")
             return {"available": False, "error": str(e)}
 
-    def _get_storage_io_errors(self) -> int:
-        """
-        Read I/O errors from system logs (Android/Linux).
-
-        Returns:
-            int: count of I/O errors in recent logs
-        """
-        try:
-            # Check dmesg for I/O errors (requires root or special permissions)
-            # In production, this would parse kernel ring buffer
-            # For now, return 0 (would need proper permissions on Android)
-            return 0
-        except Exception as e:
-            logger.warning(f"Could not read I/O errors: {e}")
-            return 0
-
     def _assess_storage_health(self, health: Dict) -> str:
         """
         Assess overall storage health status.
@@ -191,9 +223,11 @@ class MycelialHealthMonitorService:
         Returns: "healthy", "degraded", "critical"
         """
         free_percent = 1.0 - health["free_percent"]
-        io_errors = health.get("io_errors", 0)
+        io_errors = health.get("io_errors")
 
-        if io_errors > self.storage_io_error_threshold:
+        # A measured error count beyond the threshold is critical. An
+        # unknown (None) count must not be treated as zero.
+        if io_errors is not None and io_errors > self.storage_io_error_threshold:
             return "critical"
         elif free_percent < self.storage_free_space_warning:
             return "critical"

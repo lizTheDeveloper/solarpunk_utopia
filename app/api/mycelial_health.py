@@ -17,8 +17,11 @@ from ..services.mycelial_health_monitor_service import MycelialHealthMonitorServ
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/mycelial-health", tags=["mycelial-health"])
 
-# Global service instance
-health_monitor = MycelialHealthMonitorService()
+
+def get_health_monitor() -> MycelialHealthMonitorService:
+    """Health monitor for this node (dependency so tests can substitute
+    the I/O-error source; production uses the real default source)."""
+    return MycelialHealthMonitorService()
 
 
 class HealthReportResponse(BaseModel):
@@ -57,6 +60,7 @@ class StorageHealthResponse(BaseModel):
     free_bytes: Optional[int] = None
     free_percent: Optional[float] = None
     io_errors: Optional[int] = None
+    io_errors_source: Optional[str] = None  # "dmesg" when measured, "unavailable" when not
     health_status: Optional[str] = None
     timestamp: Optional[str] = None
     error: Optional[str] = None
@@ -73,7 +77,10 @@ class PowerOutageAlert(BaseModel):
 
 
 @router.get("/report", response_model=HealthReportResponse)
-async def get_health_report(_caller: User = Depends(require_auth)):
+async def get_health_report(
+    service: MycelialHealthMonitorService = Depends(get_health_monitor),
+    _caller: User = Depends(require_auth),
+):
     """
     Get comprehensive health report for this node.
 
@@ -81,7 +88,7 @@ async def get_health_report(_caller: User = Depends(require_auth)):
         Full health report including battery, storage, temperature, network
     """
     try:
-        report = health_monitor.get_full_health_report()
+        report = service.get_full_health_report()
         return report
     except Exception as e:
         logger.error(f"Error generating health report: {e}")
@@ -89,7 +96,10 @@ async def get_health_report(_caller: User = Depends(require_auth)):
 
 
 @router.get("/battery", response_model=BatteryHealthResponse)
-async def get_battery_health(_caller: User = Depends(require_auth)):
+async def get_battery_health(
+    service: MycelialHealthMonitorService = Depends(get_health_monitor),
+    _caller: User = Depends(require_auth),
+):
     """
     Get battery health metrics.
 
@@ -97,29 +107,36 @@ async def get_battery_health(_caller: User = Depends(require_auth)):
         Battery health including charge level, cycles, capacity, temperature
     """
     try:
-        return health_monitor.get_battery_health()
+        return service.get_battery_health()
     except Exception as e:
         logger.error(f"Error getting battery health: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to get battery health: {str(e)}")
 
 
 @router.get("/storage", response_model=StorageHealthResponse)
-async def get_storage_health(_caller: User = Depends(require_auth)):
+async def get_storage_health(
+    service: MycelialHealthMonitorService = Depends(get_health_monitor),
+    _caller: User = Depends(require_auth),
+):
     """
     Get storage health metrics.
 
     Returns:
         Storage health including capacity, free space, I/O errors
+        (io_errors is a real measurement or null + "unavailable", never a fake 0)
     """
     try:
-        return health_monitor.get_storage_health()
+        return service.get_storage_health()
     except Exception as e:
         logger.error(f"Error getting storage health: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to get storage health: {str(e)}")
 
 
 @router.get("/temperature")
-async def get_temperature(_caller: User = Depends(require_auth)):
+async def get_temperature(
+    service: MycelialHealthMonitorService = Depends(get_health_monitor),
+    _caller: User = Depends(require_auth),
+):
     """
     Get system temperature metrics.
 
@@ -127,14 +144,17 @@ async def get_temperature(_caller: User = Depends(require_auth)):
         Temperature readings from all available sensors
     """
     try:
-        return health_monitor.get_system_temperature()
+        return service.get_system_temperature()
     except Exception as e:
         logger.error(f"Error getting temperature: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to get temperature: {str(e)}")
 
 
 @router.get("/network")
-async def get_network_health(_caller: User = Depends(require_auth)):
+async def get_network_health(
+    service: MycelialHealthMonitorService = Depends(get_health_monitor),
+    _caller: User = Depends(require_auth),
+):
     """
     Get network interface health metrics.
 
@@ -142,14 +162,18 @@ async def get_network_health(_caller: User = Depends(require_auth)):
         Network interface statistics including errors and drops
     """
     try:
-        return health_monitor.get_network_health()
+        return service.get_network_health()
     except Exception as e:
         logger.error(f"Error getting network health: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to get network health: {str(e)}")
 
 
 @router.post("/detect-outage", response_model=PowerOutageAlert)
-async def detect_power_outage(node_reports: List[dict], _caller: User = Depends(require_auth)):
+async def detect_power_outage(
+    node_reports: List[dict],
+    service: MycelialHealthMonitorService = Depends(get_health_monitor),
+    _caller: User = Depends(require_auth),
+):
     """
     Detect power outage based on multiple node reports.
 
@@ -160,7 +184,7 @@ async def detect_power_outage(node_reports: List[dict], _caller: User = Depends(
         Power outage alert if cluster detected, otherwise None
     """
     try:
-        outage = health_monitor.detect_power_outage_cluster(node_reports)
+        outage = service.detect_power_outage_cluster(node_reports)
         if outage:
             return outage
         return {"detected": False}
@@ -170,7 +194,10 @@ async def detect_power_outage(node_reports: List[dict], _caller: User = Depends(
 
 
 @router.get("/recommendations")
-async def get_recommendations(_caller: User = Depends(require_auth)):
+async def get_recommendations(
+    service: MycelialHealthMonitorService = Depends(get_health_monitor),
+    _caller: User = Depends(require_auth),
+):
     """
     Get actionable hardware maintenance recommendations.
 
@@ -178,7 +205,7 @@ async def get_recommendations(_caller: User = Depends(require_auth)):
         List of recommended actions based on current health status
     """
     try:
-        report = health_monitor.get_full_health_report()
+        report = service.get_full_health_report()
         return {
             "node_id": report["node_id"],
             "timestamp": report["timestamp"],
