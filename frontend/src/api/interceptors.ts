@@ -31,8 +31,22 @@ async function getCsrfToken(): Promise<string> {
   return token;
 }
 
+/**
+ * Ids from the URL bar end up in request paths. A dot segment or an encoded
+ * slash/dot there would let a crafted link steer a signed-in request to a
+ * different endpoint, so such requests are refused before any credentials
+ * are attached.
+ */
+export function assertSafePath(url: string): void {
+  const path = url.split(/[?#]/)[0];
+  if (/(^|\/)\.{1,2}(\/|$)/.test(path) || /%2e|%2f|%5c|\\/i.test(path)) {
+    throw new Error(`Refusing request with an unsafe path: ${path}`);
+  }
+}
+
 // Add auth token and CSRF token to requests
 async function attachAuth(config: InternalAxiosRequestConfig) {
+  assertSafePath(config.url || '');
   const authToken = localStorage.getItem(AUTH_TOKEN_KEY);
   if (authToken) {
     config.headers.Authorization = `Bearer ${authToken}`;
@@ -60,6 +74,7 @@ async function attachAuth(config: InternalAxiosRequestConfig) {
  * callers on all non-public routes.
  */
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  assertSafePath(typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url);
   const headers = new Headers(init.headers);
   const authToken = localStorage.getItem(AUTH_TOKEN_KEY);
   if (authToken && !headers.has('Authorization')) {

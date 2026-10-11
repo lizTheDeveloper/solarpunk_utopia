@@ -34,3 +34,18 @@ describe('every API call carries the session token', () => {
     expect(seen['Authorization']).toBe('Bearer tok-123');
   });
 });
+
+describe('assertSafePath', () => {
+  it('allows ordinary API paths', async () => {
+    const { assertSafePath } = await import('./interceptors');
+    expect(() => assertSafePath('/api/cells/abc-123?x=1')).not.toThrow();
+    expect(() => assertSafePath('/api/vf/listings')).not.toThrow();
+  });
+  it.each(['/api/cells/../auth/set-password', '/api/cells/..', '/api/x/%2e%2e/y', '/api/x/a%2Fb', '/api/x/a\\b'])(
+    'refuses %s',
+    async (bad) => {
+      const { assertSafePath } = await import('./interceptors');
+      expect(() => assertSafePath(bad)).toThrow();
+    },
+  );
+});
