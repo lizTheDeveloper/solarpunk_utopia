@@ -392,3 +392,25 @@ def test_16_safety_controls_hold(client, clock):
     assert client.post(f"/api/fridges/{fid}/keepers", json={"user_id": other_id}, headers=other).status_code == 403
     want = client.post(f"/api/fridges/{fid}/wants", json={"what": "rice"}, headers=h).json()
     assert client.post(f"/api/fridges/{fid}/wants/{want['id']}/done", headers=other).status_code == 403
+
+
+def test_17_keeper_can_end_a_popup_early_but_not_before_it_starts(client, clock):
+    h, _ = _person(client, "student17")
+    starts = T0 + timedelta(hours=1)
+    r = client.post("/api/fridges", json={"name": "Swap", "kind": "table", "place": "quad",
+                                          "starts_at": starts.isoformat(),
+                                          "ends_at": (T0 + timedelta(hours=4)).isoformat()}, headers=h)
+    fid = r.json()["id"]
+    # Accepting things before starts_at is fine: people set a table up early.
+    assert _add(client, h, fid, {"what": "mugs", "category": "goods"}).status_code == 201
+
+    clock.tick(hours=2)
+    # ends_at must still come after starts_at.
+    r = client.patch(f"/api/fridges/{fid}", json={"ends_at": T0.isoformat()}, headers=h)
+    assert r.status_code == 422
+    # Ending it early (ends_at already past, but after starts_at) is allowed.
+    r = client.patch(f"/api/fridges/{fid}", json={"ends_at": (T0 + timedelta(hours=1, minutes=30)).isoformat()},
+                     headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ended"
+    assert _add(client, h, fid, {"what": "more mugs", "category": "goods"}).status_code == 409

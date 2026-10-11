@@ -11,10 +11,18 @@ Taking food never records who took it. Items have no author.
 """
 import math
 from datetime import date, datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.auth.middleware import require_user_id
 from app.database.db import get_db
@@ -25,25 +33,74 @@ router = APIRouter(prefix="/api/fridges", tags=["fridges"])
 Category = Literal["produce", "bread", "dairy", "prepared", "packaged", "other", "goods"]
 Kind = Literal["fridge", "pantry", "table"]
 Tag = Literal["vegetarian", "vegan", "halal", "kosher", "gluten_free", "contains_nuts", "contains_dairy"]
-RuleList = List[str]
 
 
-def _clean_rules(v: Optional[RuleList]) -> Optional[RuleList]:
-    if v is None:
-        return v
-    if len(v) > 30:
-        raise ValueError("at most 30 rules")
-    out = [s.strip() for s in v if s and s.strip()]
-    if any(len(s) > 120 for s in out):
-        raise ValueError("each rule is at most 120 characters")
-    return out
+# --- shared text handling ------------------------------------------------------
+#
+# Every fridge text field goes through these:
+# - required text (what, name, place, want) is stripped and must not be blank;
+# - optional text (hours, amount, note) is stripped and blank becomes NULL,
+#   on create and on PATCH alike;
+# - text holding a lone UTF-16 surrogate ("\ud800" in JSON) is refused with 422.
+#   SQLite and the JSON encoder cannot encode it, so letting it through is a 500.
+
+def Text(max_length: int):
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length)]
 
 
-class CreateFridge(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
+def _blank_to_none(v):
+    return None if isinstance(v, str) and not v.strip() else v
+
+
+def OptionalText(max_length: int):
+    return Annotated[
+        Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=max_length)]],
+        BeforeValidator(_blank_to_none),
+    ]
+
+
+def _has_surrogate(s: str) -> bool:
+    return any("\ud800" <= ch <= "\udfff" for ch in s)
+
+
+def _scrub(value) -> bool:
+    """Replace lone surrogates in place (dicts and lists); True if any were found."""
+    found = False
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, v in list(items):
+        if isinstance(v, str):
+            if _has_surrogate(v):
+                value[key] = v.encode("utf-8", "replace").decode("utf-8")
+                found = True
+        elif isinstance(v, (dict, list)):
+            found = _scrub(v) or found
+    return found
+
+
+class FridgeBody(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_lone_surrogates(cls, data):
+        # Scrub in place before refusing: the 422 echoes this same input back,
+        # and it must be encodable or the error itself becomes a 500.
+        if isinstance(data, (dict, list)) and _scrub(data):
+            raise ValueError("text contains characters that aren't valid")
+        return data
+
+
+Rule = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
+RuleList = Annotated[List[Rule], Field(max_length=30)]
+
+
+def _clean_rules(v: Optional[List[str]]) -> Optional[List[str]]:
+    return None if v is None else [s for s in v if s]
+
+
+class CreateFridge(FridgeBody):
+    name: Text(80)
     kind: Kind = "fridge"
-    place: str = Field(min_length=1, max_length=200)
-    hours: Optional[str] = Field(default=None, max_length=120)
+    place: Text(200)
+    hours: OptionalText(120) = None
     starts_at: Optional[datetime] = None
     ends_at: Optional[datetime] = None
     accepts: Optional[RuleList] = None
@@ -55,16 +112,16 @@ class CreateFridge(BaseModel):
         return _clean_rules(v)
 
 
-class UpdateFridge(BaseModel):
+class UpdateFridge(FridgeBody):
     # kind is fixed at creation: turning a warm fridge into a "pantry" would
     # hide its temperature warning. Unknown fields are refused, not ignored.
     model_config = ConfigDict(extra="forbid")
 
-    name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    name: Optional[Text(80)] = None
+    place: Optional[Text(200)] = None
+    hours: OptionalText(120) = None
     starts_at: Optional[datetime] = None
     ends_at: Optional[datetime] = None
-    place: Optional[str] = Field(default=None, min_length=1, max_length=200)
-    hours: Optional[str] = Field(default=None, max_length=120)
     accepts: Optional[RuleList] = None
     refuses: Optional[RuleList] = None
     status: Optional[Literal["open", "paused", "closed"]] = None
@@ -75,22 +132,22 @@ class UpdateFridge(BaseModel):
         return _clean_rules(v)
 
 
-class NewItem(BaseModel):
-    what: str = Field(min_length=1, max_length=80)
-    amount: Optional[str] = Field(default=None, max_length=40)
+class NewItem(FridgeBody):
+    what: Text(80)
+    amount: OptionalText(40) = None
     category: Category
     tags: List[Tag] = Field(default_factory=list)
     good_until: Optional[date] = None
 
 
-class AddItems(BaseModel):
+class AddItems(FridgeBody):
     items: List[NewItem] = Field(min_length=1, max_length=svc.MAX_ITEMS_PER_CALL)
 
 
-class NewCheck(BaseModel):
+class NewCheck(FridgeBody):
     kind: Literal["clean", "temp", "cleared_old", "problem"]
     temp_c: Optional[float] = Field(default=None, ge=-30, le=30, allow_inf_nan=False)
-    note: Optional[str] = Field(default=None, max_length=200)
+    note: OptionalText(200) = None
     anonymous: bool = False
 
     @field_validator("temp_c", mode="before")
@@ -109,12 +166,12 @@ class NewCheck(BaseModel):
         return self
 
 
-class NewWant(BaseModel):
-    what: str = Field(min_length=1, max_length=80)
+class NewWant(FridgeBody):
+    what: Text(80)
 
 
-class NewKeeper(BaseModel):
-    user_id: str = Field(min_length=1, max_length=100)
+class NewKeeper(FridgeBody):
+    user_id: Text(100)
 
 
 async def _run(coro):
@@ -142,8 +199,8 @@ async def get_fridge(fridge_id: str):
 @router.post("", status_code=201)
 async def create_fridge(body: CreateFridge, user_id: str = Depends(require_user_id)):
     return await _run(svc.create_fridge(
-        await get_db(), user_id, name=body.name.strip(), kind=body.kind, place=body.place.strip(),
-        hours=body.hours.strip() if body.hours else None, accepts=body.accepts, refuses=body.refuses,
+        await get_db(), user_id, name=body.name, kind=body.kind, place=body.place,
+        hours=body.hours, accepts=body.accepts, refuses=body.refuses,
         starts_at=body.starts_at, ends_at=body.ends_at,
     ))
 
@@ -151,8 +208,6 @@ async def create_fridge(body: CreateFridge, user_id: str = Depends(require_user_
 @router.post("/{fridge_id}/items", status_code=201)
 async def add_items(fridge_id: str, body: AddItems, user_id: str = Depends(require_user_id)):
     items = [i.model_dump() for i in body.items]
-    for i in items:
-        i["what"] = i["what"].strip()
     added = await _run(svc.add_items(await get_db(), fridge_id, user_id, items))
     return {"items": added}
 
@@ -164,8 +219,9 @@ async def mark_gone(fridge_id: str, item_id: str, _: str = Depends(require_user_
 
 
 @router.post("/{fridge_id}/items/{item_id}/clear")
-async def mark_cleared(fridge_id: str, item_id: str, _: str = Depends(require_user_id)):
-    return await _run(svc.mark_cleared(await get_db(), fridge_id, item_id))
+async def mark_cleared(fridge_id: str, item_id: str, user_id: str = Depends(require_user_id)):
+    """Anyone signed in may clear food past its date; anything still good is keeper-only."""
+    return await _run(svc.mark_cleared(await get_db(), fridge_id, item_id, user_id))
 
 
 @router.get("/{fridge_id}/clearing")
@@ -185,7 +241,7 @@ async def am_i_keeper(fridge_id: str, user_id: str = Depends(require_user_id)):
 async def log_check(fridge_id: str, body: NewCheck, user_id: str = Depends(require_user_id)):
     return await _run(svc.log_check(
         await get_db(), fridge_id, None if body.anonymous else user_id,
-        kind=body.kind, temp_c=body.temp_c, note=body.note.strip() if body.note else None,
+        kind=body.kind, temp_c=body.temp_c, note=body.note,
     ))
 
 
@@ -199,24 +255,18 @@ async def recent_checks(fridge_id: str, _: str = Depends(require_user_id)):
 @router.patch("/{fridge_id}")
 async def update_fridge(fridge_id: str, body: UpdateFridge, user_id: str = Depends(require_user_id)):
     changes = body.model_dump(exclude_unset=True)
-    for key in ("name", "place"):
+    for key in ("name", "place", "status"):
         if key in changes and changes[key] is None:
             raise HTTPException(status_code=422, detail=f"{key} can't be empty")
-        if changes.get(key):
-            changes[key] = changes[key].strip()
-    if "status" in changes and changes["status"] is None:
-        raise HTTPException(status_code=422, detail="status can't be empty")
     for key in ("accepts", "refuses"):
         if key in changes and changes[key] is None:
             changes[key] = []
-    if changes.get("hours") is not None:
-        changes["hours"] = changes["hours"].strip() or None
     return await _run(svc.update_fridge(await get_db(), fridge_id, user_id, changes))
 
 
 @router.post("/{fridge_id}/wants", status_code=201)
 async def add_want(fridge_id: str, body: NewWant, user_id: str = Depends(require_user_id)):
-    return await _run(svc.add_want(await get_db(), fridge_id, user_id, body.what.strip()))
+    return await _run(svc.add_want(await get_db(), fridge_id, user_id, body.what))
 
 
 @router.post("/{fridge_id}/wants/{want_id}/done")

@@ -413,6 +413,10 @@ async def add_items(db: aiosqlite.Connection, fridge_id: str, rate_key: str,
         raise Conflict("This has ended")
     if fridge["status"] != "open":
         raise Conflict("This spot isn't taking anything right now")
+    # Cold storage is for food. Checked for the whole batch before anything is
+    # stored or any rate budget is spent.
+    if fridge["kind"] == "fridge" and any(i["category"] == GOODS for i in items):
+        raise Invalid("A fridge is for food. Things go on a pantry shelf or a free table.")
     resolved = [resolve_good_until(i["category"], i.get("good_until"), now) for i in items]
     _take_rate_budget(rate_key, len(items))
     added_at = _iso(now)
@@ -433,15 +437,25 @@ async def add_items(db: aiosqlite.Connection, fridge_id: str, rate_key: str,
     return [_item_public(r) for r in await cur.fetchall()]
 
 
-async def _set_item_status(db: aiosqlite.Connection, fridge_id: str, item_id: str, status: str) -> dict:
-    """Move an item out of the fridge. Records only the time, nothing about who."""
+async def _set_item_status(db: aiosqlite.Connection, fridge_id: str, item_id: str, status: str,
+                           clearing_user_id: Optional[str] = None) -> dict:
+    """Move an item out of the fridge. Records only the time, nothing about who.
+
+    ``clearing_user_id`` is used only to check keeper rights for clearing; it
+    is never stored.
+    """
     await _fridge_row(db, fridge_id)
     cur = await db.execute(
-        "SELECT status FROM fridge_items WHERE id = ? AND fridge_id = ?", (item_id, fridge_id)
+        "SELECT status, good_until FROM fridge_items WHERE id = ? AND fridge_id = ?", (item_id, fridge_id)
     )
     row = await cur.fetchone()
     if row is None:
         raise NotFound("No such item in this fridge")
+    if (status == "cleared" and row["status"] == "in"
+            and not _is_expired(row["good_until"], utcnow())
+            and not await is_keeper(db, fridge_id, clearing_user_id)):
+        # Still good (or goods, which never expire): only a keeper may remove it.
+        raise Forbidden("This is still good. Only a keeper can clear it.")
     if row["status"] == "in":
         await db.execute(
             "UPDATE fridge_items SET status = ?, gone_at = ? WHERE id = ? AND status = 'in'",
@@ -456,8 +470,9 @@ async def mark_gone(db: aiosqlite.Connection, fridge_id: str, item_id: str) -> d
     return await _set_item_status(db, fridge_id, item_id, "gone")
 
 
-async def mark_cleared(db: aiosqlite.Connection, fridge_id: str, item_id: str) -> dict:
-    return await _set_item_status(db, fridge_id, item_id, "cleared")
+async def mark_cleared(db: aiosqlite.Connection, fridge_id: str, item_id: str, user_id: str) -> dict:
+    """Anyone signed in may clear food past its date; clearing anything still good is keeper-only."""
+    return await _set_item_status(db, fridge_id, item_id, "cleared", clearing_user_id=user_id)
 
 
 async def log_check(db: aiosqlite.Connection, fridge_id: str, by_user_id: Optional[str], *,

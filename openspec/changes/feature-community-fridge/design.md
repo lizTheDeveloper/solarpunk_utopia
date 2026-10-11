@@ -17,7 +17,7 @@ Lives in the main app (`app/`, port 8000), which has the auth wall, CSRF and ses
 
 `fridge_items`
 - id, fridge_id, what (≤80, required), amount (≤40, optional, such as "6", "a bag", "2 loaves")
-- category: `produce` | `bread` | `dairy` | `prepared` | `packaged` | `other` (food), or `goods` (things, clothes, books, tools)
+- category: `produce` | `bread` | `dairy` | `prepared` | `packaged` | `other` (food), or `goods` (things, clothes, books, tools). `goods` are refused on kind `fridge` (422; cold storage is for food) and allowed on pantries and tables.
 - tags: JSON list from a fixed set (`vegetarian`, `vegan`, `halal`, `kosher`, `gluten_free`, `contains_nuts`, `contains_dairy`)
 - good_until (date; null for `goods`, which never expire), status: `in` | `gone` | `cleared`, added_at, gone_at
 - **No author column. No taker column. Ever.**
@@ -62,7 +62,7 @@ Signed-in (`require_auth`):
 - `POST /api/fridges`: create; only name, kind and place are required; the caller becomes keeper.
 - `POST /api/fridges/{id}/items`: add one or more items (`{"items":[...]}`, up to 20 per call). Rejected with 409 when the spot is not `open` or has ended. Per-user rate limit, in memory, of 60 items per hour (429). The limiter key is never written to the DB.
 - `POST /api/fridges/{id}/items/{item_id}/gone`: mark taken. Idempotent. Nothing about the caller is recorded.
-- `POST /api/fridges/{id}/items/{item_id}/clear`: mark cleared (expired, or not OK).
+- `POST /api/fridges/{id}/items/{item_id}/clear`: mark cleared. Anyone signed in may clear an item past its good_until (it stays good through the whole good_until day, UTC). Clearing anything still good, including goods (which never expire), is keeper-only (403).
 - `GET /api/fridges/{id}/clearing`: items past good_until that are still `in`.
 - `POST /api/fridges/{id}/checks`: log care; `anonymous: true` stores by_user_id NULL.
 - `GET /api/fridges/{id}/checks`: recent checks for signed-in members, with first names (or "someone").
@@ -72,6 +72,12 @@ Keeper only (403 otherwise):
 - `PATCH /api/fridges/{id}`: name, place, hours, starts_at, ends_at, accepts, refuses, status. Kind is fixed at creation (changing a warm fridge into a pantry would hide its temperature warning); unknown fields return 422.
 - `POST /api/fridges/{id}/wants`, `POST /api/fridges/{id}/wants/{want_id}/done`.
 - `POST /api/fridges/{id}/keepers` with `{"user_id"}`.
+
+## Text input
+
+All text fields share one set of rules: required text (what, name, place, want) is trimmed and may not be blank (422); optional text (hours, amount, note) is trimmed and blank becomes null, on create and on PATCH alike; text holding a lone UTF-16 surrogate is refused with 422.
+
+A keeper may PATCH ends_at to a time already past (that is how a pop-up ends early), but ends_at must still come after starts_at. A pop-up accepts items before its starts_at, so people can set a table up early.
 
 ## Screens (frontend, phone-first)
 
@@ -83,7 +89,7 @@ Keeper only (403 otherwise):
   - "What's in now", grouped by category, each row showing what, amount, tags and "good until Thu". Signed in, each row has a **Taken** button (one tap, undo toast).
   - Primary button: **I dropped off food**.
 - Drop-off sheet:
-  - A list of rows with what, amount and category chips.
+  - A list of rows with what, amount and category chips (no "Things" chip on a fridge).
   - Good-until is pre-filled from the category and editable within the maximum. `goods` rows have no good-until.
   - Tags are toggles.
   - "Add another" adds a row.
@@ -91,7 +97,7 @@ Keeper only (403 otherwise):
 - Keeper tools, on the same page and visible only to keepers:
   - Edit rules and hours, and pause.
   - Manage wants.
-  - The "Check and clear" list, with a Clear button per item.
+  - The "Check and clear" list, with a Clear button per item. Signed-in non-keepers see the same list (only items past their date) so anyone can clear old food.
   - Log a check: clean, temp (number pad, fridges only), cleared old or problem, with an optional note and "don't show my name".
 - Plain language throughout. No "listings", "resources" or "agents".
 - Nav: add "Fridges" to the everyday nav.
