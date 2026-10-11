@@ -97,8 +97,29 @@ async def create_match(match_data: MatchCreate):
 
 
 @router.patch("/{match_id}/approve", response_model=dict)
-async def approve_match(match_id: str, agent_id: str):
-    """Approve a match (provider or receiver)"""
+async def approve_match(
+    match_id: str,
+    current_user: User = Depends(require_auth)
+):
+    """
+    Approve a match (provider or receiver).
+
+    GAP-167: Requires authentication; the approving party comes from the
+    session, never from a client-supplied agent_id. A caller who is not
+    the provider or receiver of the match is refused with 403.
+
+    Args:
+        match_id: ID of the match to approve
+        current_user: Authenticated user (from require_auth dependency)
+
+    Returns:
+        Updated match status
+
+    Raises:
+        HTTPException 401: If not authenticated
+        HTTPException 403: If not authorized (not provider or receiver)
+        HTTPException 404: If match not found
+    """
     try:
         db = get_database()
         db.connect()
@@ -106,21 +127,30 @@ async def approve_match(match_id: str, agent_id: str):
 
         match = match_repo.find_by_id(match_id)
         if not match:
+            db.close()
             raise HTTPException(status_code=404, detail="Match not found")
 
-        # Determine who is approving
-        if match.provider_id == agent_id:
+        # The session decides who is approving - never a query parameter.
+        is_provider = match.provider_id == current_user.id
+        is_receiver = match.receiver_id == current_user.id
+
+        if not is_provider and not is_receiver:
+            db.close()
+            raise HTTPException(
+                status_code=403,
+                detail="Not authorized to approve this match. Only participants can approve matches."
+            )
+
+        if is_provider:
             match.provider_approved = True
             match.provider_approved_at = datetime.now()
-        elif match.receiver_id == agent_id:
+        if is_receiver:
             match.receiver_approved = True
             match.receiver_approved_at = datetime.now()
-        else:
-            raise HTTPException(status_code=403, detail="Not authorized to approve this match")
 
         # Update status if both approved
         if match.is_fully_approved():
-            match.status = "accepted"
+            match.status = MatchStatus.ACCEPTED
 
         updated_match = match_repo.update(match)
 
