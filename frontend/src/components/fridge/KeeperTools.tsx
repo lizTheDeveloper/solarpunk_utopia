@@ -122,7 +122,12 @@ function WantsEditor({ fridge }: { fridge: FridgeDetail }) {
   );
 }
 
-function CheckAndClear({ fridgeId }: { fridgeId: string }) {
+/**
+ * Items past their date. Keepers see it among their tools; signed-in
+ * neighbours see it too, since anyone may clear old food. The server only
+ * returns expired items here, and refuses non-keepers clearing anything else.
+ */
+export function CheckAndClear({ fridgeId }: { fridgeId: string }) {
   const { data: items = [] } = useClearing(fridgeId, true);
   const clear = useClearItem(fridgeId);
   return (

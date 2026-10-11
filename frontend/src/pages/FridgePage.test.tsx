@@ -134,4 +134,19 @@ describe('FridgePage', () => {
     expect(screen.getAllByRole('button', { name: /taken/i })).toHaveLength(3);
     expect(screen.getByRole('button', { name: /i dropped off food/i })).toBeInTheDocument();
   });
+
+  it('shows a signed-in non-keeper Clear only for items past their date', async () => {
+    mockAuth.mockReturnValue({ isAuthenticated: true, user: { id: 'u1', name: 'Sam' }, loading: false });
+    mockKeeper.mockResolvedValue(false);
+    const expired = { id: 'old', what: 'old milk', amount: null, category: 'dairy', tags: [], good_until: '2026-10-08', added_at: '2026-10-05T09:00:00Z' };
+    (fridgesApi.clearing as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([expired]);
+    mockGet.mockResolvedValue({ ...FRIDGE, needs_clearing_count: 1 });
+    renderPage();
+    await screen.findByText('old milk');
+    const clears = screen.getAllByRole('button', { name: /^clear$/i });
+    expect(clears).toHaveLength(1);
+    // fresh items get Taken, never Clear
+    expect(screen.getAllByRole('button', { name: /taken/i })).toHaveLength(3);
+    expect(screen.queryByText(/keeper tools/i)).not.toBeInTheDocument();
+  });
 });

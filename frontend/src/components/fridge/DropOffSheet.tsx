@@ -47,11 +47,13 @@ const chip = (on: boolean) =>
 function RowEditor({
   row,
   today,
+  kind,
   onChange,
   onRemove,
 }: {
   row: Row;
   today: string;
+  kind: FridgeKind;
   onChange: (r: Row) => void;
   onRemove?: () => void;
 }) {
@@ -100,7 +102,8 @@ function RowEditor({
       </div>
 
       <div role="group" aria-label="Kind of food" className="flex flex-wrap gap-2">
-        {CATEGORIES.map((c) => (
+        {/* A fridge is for food: no "Things" there (the server refuses them too). */}
+        {CATEGORIES.filter((c) => kind !== 'fridge' || isFood(c.value)).map((c) => (
           <button
             key={c.value}
             type="button"
@@ -217,6 +220,7 @@ export function DropOffSheet({
             key={row.key}
             row={row}
             today={today}
+            kind={kind}
             onChange={(r) => setRows(rows.map((x) => (x.key === r.key ? r : x)))}
             onRemove={rows.length > 1 ? () => setRows(rows.filter((x) => x.key !== row.key)) : undefined}
           />

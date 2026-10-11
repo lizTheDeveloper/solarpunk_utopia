@@ -13,7 +13,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAddItems, useFridge, useIsKeeper, useMarkGone } from '@/hooks/useFridges';
 import { SpotShell } from '@/components/fridge/SpotShell';
 import { DropOffSheet } from '@/components/fridge/DropOffSheet';
-import { KeeperTools } from '@/components/fridge/KeeperTools';
+import { CheckAndClear, KeeperTools } from '@/components/fridge/KeeperTools';
 import type { FridgeDetail, FridgeItem, NewFridgeItem } from '@/types/fridge';
 import {
   CATEGORIES,
@@ -269,6 +269,9 @@ export function FridgePage() {
         </section>
 
         {isAuthenticated && isKeeper && <KeeperTools fridge={fridge} />}
+        {isAuthenticated && isKeeper === false && fridge.needs_clearing_count > 0 && (
+          <CheckAndClear fridgeId={fridge.id} />
+        )}
 
         {taking && (
           <div className="fixed bottom-0 inset-x-0 bg-white/95 border-t border-gray-200 p-3 z-40">

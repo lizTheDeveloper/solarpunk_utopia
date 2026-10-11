@@ -66,4 +66,12 @@ describe('DropOffSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: /add to the table/i }));
     expect(onSubmit).toHaveBeenCalledWith([{ what: 'winter coat', category: 'goods', tags: [] }]);
   });
+
+  it('offers no "Things" on a fridge, but does on a pantry', () => {
+    render(<DropOffSheet rules={RULES} today="2026-10-10" kind="fridge" onSubmit={vi.fn()} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Things' })).not.toBeInTheDocument();
+    cleanup();
+    render(<DropOffSheet rules={RULES} today="2026-10-10" kind="pantry" onSubmit={vi.fn()} onClose={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Things' })).toBeInTheDocument();
+  });
 });
