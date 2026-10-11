@@ -27,16 +27,12 @@ class TestGovernanceE2E:
     async def setup_and_teardown(self):
         """Set up test database and service (pytest-asyncio fixture)"""
         # Setup
-        # Create temp database
+        # Create temp database with the full production schema
+        # (every migration, matching what the app's init_db produces)
         self.db_fd, self.db_path = tempfile.mkstemp(suffix=".db")
 
-        # Run migration
-        import aiosqlite
-        async with aiosqlite.connect(self.db_path) as db:
-            with open("app/database/migrations/004_governance_silence_weight.sql") as f:
-                migration_sql = f.read()
-            await db.executescript(migration_sql)
-            await db.commit()
+        from tests.conftest import init_test_db
+        init_test_db(self.db_path)
 
         # Create repository and service
         self.repo = GovernanceRepository(self.db_path)

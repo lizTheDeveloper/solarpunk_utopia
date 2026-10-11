@@ -38,6 +38,7 @@ class VoteSession(BaseModel):
     eligible_voters: List[str]  # Cell members at time of opening
     votes: Dict[str, VoteChoice] = Field(default_factory=dict)  # user_id -> choice
     extended_count: int = 0
+    extended_by: Optional[str] = None  # Real user id of the last extension (GAP-179)
     quorum_required: Optional[float] = None  # 0.0-1.0, for critical decisions
     created_at: datetime = Field(default_factory=datetime.now)
 
@@ -141,6 +142,7 @@ class VoteOutreach(BaseModel):
     vote_session_id: str
     sent_at: datetime = Field(default_factory=datetime.now)
     sent_to: List[str]  # User IDs who got check-ins
+    sent_by: Optional[str] = None  # Real user id of the sender (GAP-179)
     message: str
     purge_at: datetime  # Set to vote closes_at
     created_at: datetime = Field(default_factory=datetime.now)

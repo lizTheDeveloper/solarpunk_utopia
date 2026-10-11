@@ -37,13 +37,10 @@ async def test_complete_governance_flow():
     db_fd, db_path = tempfile.mkstemp(suffix=".db")
 
     try:
-        # Run migration
-        import aiosqlite
-        async with aiosqlite.connect(db_path) as db:
-            with open("app/database/migrations/004_governance_silence_weight.sql") as f:
-                migration_sql = f.read()
-            await db.executescript(migration_sql)
-            await db.commit()
+        # Apply the complete migration set (not just 004): production
+        # databases have every migration applied.
+        from tests.conftest import init_test_db
+        init_test_db(db_path)
 
         # Create service
         repo = GovernanceRepository(db_path)

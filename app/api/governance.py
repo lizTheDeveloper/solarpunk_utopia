@@ -26,17 +26,6 @@ from app.models.governance import (
 router = APIRouter(prefix="/api/governance", tags=["governance"])
 
 
-# Dependency stubs - replace with actual auth
-async def get_current_user() -> str:
-    """Get current user ID (stub - replace with actual auth)"""
-    return "current-user-id"
-
-
-async def require_moderator() -> str:
-    """Require moderator role (stub - replace with actual auth/RBAC)"""
-    return "moderator-user-id"
-
-
 @router.post("/votes/create", response_model=VoteSession)
 async def create_vote_session(
     request: CreateVoteRequest,
@@ -104,11 +93,14 @@ async def get_silence_metrics(
 @router.post("/votes/{session_id}/send-check-in")
 async def send_check_in(
     session_id: str,
-    moderator_id: str = Depends(require_moderator),
-    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_steward)
+    caller: User = Depends(require_steward),
+    service: GovernanceService = Depends(get_governance_service)
 ):
     """
     Send gentle check-in to silent voters.
+
+    Requires steward-level trust (>= 0.9). The outreach record is stored
+    under the real caller id, never a stub.
 
     No pressure, no shaming. Just awareness.
 
@@ -117,7 +109,7 @@ async def send_check_in(
     try:
         outreach = await service.send_gentle_check_in(
             session_id=session_id,
-            moderator_id=moderator_id
+            moderator_id=caller.id
         )
 
         delivery = outreach.delivery or {
@@ -158,11 +150,14 @@ async def send_check_in(
 async def extend_vote(
     session_id: str,
     request: ExtendVoteRequest,
-    moderator_id: str = Depends(require_moderator),
-    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_auth)
+    caller: User = Depends(require_steward),
+    service: GovernanceService = Depends(get_governance_service)
 ):
     """
     Extend voting period (useful for low participation).
+
+    Requires steward-level trust (>= 0.9). The extension is recorded
+    under the real caller id.
 
     When silence_weight is high, consider extending rather than deciding
     with minimal input.
@@ -170,7 +165,8 @@ async def extend_vote(
     try:
         session = await service.extend_vote_session(
             session_id=session_id,
-            additional_hours=request.additional_hours
+            additional_hours=request.additional_hours,
+            extended_by=caller.id
         )
 
         return session
@@ -225,8 +221,8 @@ async def get_vote_session(
 
 @router.post("/votes/purge-outreach")
 async def purge_outreach(
-    moderator_id: str = Depends(require_moderator),
-    service: GovernanceService = Depends(get_governance_service), _caller: User = Depends(require_steward)
+    caller: User = Depends(require_steward),
+    service: GovernanceService = Depends(get_governance_service)
 ):
     """
     Manually trigger outreach purge (privacy protection).

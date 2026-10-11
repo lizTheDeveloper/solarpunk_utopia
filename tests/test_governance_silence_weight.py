@@ -256,17 +256,15 @@ class TestGovernanceRepository:
     """Test database operations"""
 
     async def setup_db(self):
-        """Create test database"""
+        """Create test database with the full production schema
+        (every migration, matching what the app's init_db produces)."""
         # Create temp database
         self.db_fd, self.db_path = tempfile.mkstemp(suffix=".db")
 
-        # Run migration
-        import aiosqlite
-        async with aiosqlite.connect(self.db_path) as db:
-            with open("app/database/migrations/004_governance_silence_weight.sql") as f:
-                migration_sql = f.read()
-            await db.executescript(migration_sql)
-            await db.commit()
+        # Apply the complete migration set (not just 004): production
+        # databases have every migration applied.
+        from tests.conftest import init_test_db
+        init_test_db(self.db_path)
 
         return GovernanceRepository(self.db_path)
 

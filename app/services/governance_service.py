@@ -173,6 +173,7 @@ class GovernanceService:
             vote_session_id=session_id,
             sent_at=datetime.now(),
             sent_to=session.silent_voters,
+            sent_by=moderator_id,
             message=message,
             purge_at=session.closes_at  # Auto-purge when vote closes
         )
@@ -207,7 +208,8 @@ class GovernanceService:
     async def extend_vote_session(
         self,
         session_id: str,
-        additional_hours: int
+        additional_hours: int,
+        extended_by: Optional[str] = None
     ) -> VoteSession:
         """
         Extend voting period (useful for low participation).
@@ -215,6 +217,9 @@ class GovernanceService:
         Args:
             session_id: ID of the vote session
             additional_hours: Hours to extend
+            extended_by: Real user id of the authenticated caller
+                (GAP-179: actions are recorded under the person who
+                performed them, never a stub id).
 
         Returns:
             Updated vote session
@@ -224,7 +229,9 @@ class GovernanceService:
             raise ValueError("Session not found")
 
         new_closes_at = session.closes_at + timedelta(hours=additional_hours)
-        return await self.repo.extend_vote_session(session_id, new_closes_at)
+        return await self.repo.extend_vote_session(
+            session_id, new_closes_at, extended_by=extended_by
+        )
 
     async def get_active_sessions(self, cell_id: str) -> List[VoteSession]:
         """Get all active vote sessions for a cell"""

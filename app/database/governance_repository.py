@@ -29,8 +29,9 @@ class GovernanceRepository:
                 """
                 INSERT INTO vote_sessions (
                     id, proposal_id, cell_id, opened_at, closes_at,
-                    eligible_voters, votes, extended_count, quorum_required, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    eligible_voters, votes, extended_count, extended_by,
+                    quorum_required, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session.id,
@@ -41,6 +42,7 @@ class GovernanceRepository:
                     json.dumps(session.eligible_voters),
                     json.dumps({k: v.value for k, v in session.votes.items()}),
                     session.extended_count,
+                    session.extended_by,
                     session.quorum_required,
                     session.created_at.isoformat()
                 )
@@ -101,7 +103,8 @@ class GovernanceRepository:
     async def extend_vote_session(
         self,
         session_id: str,
-        new_closes_at: datetime
+        new_closes_at: datetime,
+        extended_by: Optional[str] = None
     ) -> VoteSession:
         """Extend voting period"""
         session = await self.get_vote_session(session_id)
@@ -110,15 +113,17 @@ class GovernanceRepository:
 
         session.closes_at = new_closes_at
         session.extended_count += 1
+        if extended_by is not None:
+            session.extended_by = extended_by
 
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
                 """
                 UPDATE vote_sessions
-                SET closes_at = ?, extended_count = ?
+                SET closes_at = ?, extended_count = ?, extended_by = ?
                 WHERE id = ?
                 """,
-                (new_closes_at.isoformat(), session.extended_count, session_id)
+                (new_closes_at.isoformat(), session.extended_count, session.extended_by, session_id)
             )
             await db.commit()
 
@@ -162,14 +167,16 @@ class GovernanceRepository:
             await db.execute(
                 """
                 INSERT INTO vote_outreach (
-                    id, vote_session_id, sent_at, sent_to, message, purge_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    id, vote_session_id, sent_at, sent_to, sent_by,
+                    message, purge_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     outreach.id,
                     outreach.vote_session_id,
                     outreach.sent_at.isoformat(),
                     json.dumps(outreach.sent_to),
+                    outreach.sent_by,
                     outreach.message,
                     outreach.purge_at.isoformat(),
                     outreach.created_at.isoformat()
@@ -256,6 +263,7 @@ class GovernanceRepository:
             eligible_voters=json.loads(row["eligible_voters"]),
             votes=votes,
             extended_count=row["extended_count"],
+            extended_by=row["extended_by"],
             quorum_required=row["quorum_required"],
             created_at=datetime.fromisoformat(row["created_at"])
         )
@@ -267,6 +275,7 @@ class GovernanceRepository:
             vote_session_id=row["vote_session_id"],
             sent_at=datetime.fromisoformat(row["sent_at"]),
             sent_to=json.loads(row["sent_to"]),
+            sent_by=row["sent_by"],
             message=row["message"],
             purge_at=datetime.fromisoformat(row["purge_at"]),
             created_at=datetime.fromisoformat(row["created_at"])
