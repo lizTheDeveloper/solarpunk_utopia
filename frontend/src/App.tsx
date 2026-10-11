@@ -39,6 +39,8 @@ import { CommunityShelfPage } from './pages/CommunityShelfPage'
 import { MorePage } from './pages/MorePage'
 import { ProfilePage } from './pages/ProfilePage'
 import { PowerDynamicsPage } from './pages/PowerDynamicsPage'
+import { FridgesPage } from './pages/FridgesPage'
+import { FridgePage } from './pages/FridgePage'
 import './App.css'
 
 // Import API interceptors to add auth token to requests
@@ -90,6 +92,11 @@ function App() {
 
           {/* Public route - no auth needed */}
           <Route path="/login" element={<LoginPage />} />
+
+          {/* Sharing spots (community fridges, pantries, free tables) are public:
+              a QR sign on the fridge opens them without an account. */}
+          <Route path="/fridges" element={<FridgesPage />} />
+          <Route path="/fridges/:id" element={<FridgePage />} />
 
           {/* Onboarding route - shown after first login */}
           <Route path="/onboarding" element={<OnboardingPage />} />
