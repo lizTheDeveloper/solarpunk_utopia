@@ -50,7 +50,7 @@ async def test_inbox_requires_standard_auth(mesh_client):
     assert r.json()["detail"] == "Authentication required"
 
     # A real session token from /auth/register -> 200
-    r = await client.post("/auth/register", json={"name": "Dana"})
+    r = await client.post("/auth/register", json={"name": "Dana", "password": "correct horse battery staple"})
     assert r.status_code == 200, r.text
     token = r.json()["token"]
 

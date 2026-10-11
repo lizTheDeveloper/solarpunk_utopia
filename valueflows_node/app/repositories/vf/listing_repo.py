@@ -30,8 +30,9 @@ class ListingRepository(BaseRepository[Listing]):
                 id, listing_type, resource_spec_id, agent_id, anonymous, location_id,
                 quantity, unit, available_from, available_until,
                 title, description, image_url, status, resource_instance_id,
+                community_id, visibility,
                 created_at, updated_at, author, signature
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
         params = (
@@ -50,6 +51,8 @@ class ListingRepository(BaseRepository[Listing]):
             listing.image_url,
             listing.status,
             listing.resource_instance_id,
+            listing.community_id,
+            listing.visibility,
             listing.created_at.isoformat(),
             listing.updated_at.isoformat() if listing.updated_at else None,
             listing.author,
@@ -100,7 +103,8 @@ class ListingRepository(BaseRepository[Listing]):
         category: Optional[ResourceCategory] = None,
         location_id: Optional[str] = None,
         status: str = "active",
-        limit: Optional[int] = None
+        limit: Optional[int] = None,
+        community_id: Optional[str] = None
     ) -> List[Listing]:
         """
         Find offer listings with filters.
@@ -110,6 +114,8 @@ class ListingRepository(BaseRepository[Listing]):
             location_id: Filter by location
             status: Filter by status (default: active)
             limit: Maximum results
+            community_id: If set, return listings for that community plus
+                community-less listings (which are visible network-wide)
 
         Returns:
             List of matching offers
@@ -130,6 +136,10 @@ class ListingRepository(BaseRepository[Listing]):
             query += " AND l.location_id = ?"
             params.append(location_id)
 
+        if community_id:
+            query += " AND (l.community_id = ? OR l.community_id IS NULL)"
+            params.append(community_id)
+
         query += " ORDER BY l.created_at DESC"
 
         if limit:
@@ -143,9 +153,23 @@ class ListingRepository(BaseRepository[Listing]):
         category: Optional[ResourceCategory] = None,
         location_id: Optional[str] = None,
         status: str = "active",
-        limit: Optional[int] = None
+        limit: Optional[int] = None,
+        community_id: Optional[str] = None
     ) -> List[Listing]:
-        """Find need listings with filters"""
+        """
+        Find need listings with filters.
+
+        Args:
+            category: Filter by resource category
+            location_id: Filter by location
+            status: Filter by status (default: active)
+            limit: Maximum results
+            community_id: If set, return listings for that community plus
+                community-less listings (which are visible network-wide)
+
+        Returns:
+            List of matching needs
+        """
         query = """
             SELECT l.* FROM listings l
             LEFT JOIN resource_specs rs ON l.resource_spec_id = rs.id
@@ -161,6 +185,10 @@ class ListingRepository(BaseRepository[Listing]):
         if location_id:
             query += " AND l.location_id = ?"
             params.append(location_id)
+
+        if community_id:
+            query += " AND (l.community_id = ? OR l.community_id IS NULL)"
+            params.append(community_id)
 
         query += " ORDER BY l.created_at DESC"
 

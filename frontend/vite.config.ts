@@ -29,6 +29,12 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/dtn/, '')
       },
+      // Communities live on the ValueFlows node
+      '/api/communities': {
+        target: 'http://localhost:8001',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, '')
+      },
       // ValueFlows Node API
       '/api/vf': {
         target: 'http://localhost:8001',
@@ -66,6 +72,12 @@ export default defineConfig({
         target: 'http://localhost:8000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/dtn/, '')
+      },
+      // Communities live on the ValueFlows node
+      '/api/communities': {
+        target: 'http://localhost:8001',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, '')
       },
       // ValueFlows Node API
       '/api/vf': {

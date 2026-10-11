@@ -77,21 +77,32 @@ export class MeshNetworkWeb extends WebPlugin implements MeshNetworkPlugin {
     return { messages };
   }
 
+  private bluetoothApiPresent(): boolean {
+    // The real signal available to a browser: is the Web Bluetooth API there?
+    return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+  }
+
   async startBluetoothDiscovery(): Promise<{ started: boolean }> {
-    console.log('MeshNetwork (web): Bluetooth discovery started (mock)');
-    return { started: true };
+    // Browsers have no passive Bluetooth scanning API (Web Bluetooth
+    // requires a user gesture per device), so there is no scan to start.
+    // Report that honestly instead of claiming success.
+    console.warn(
+      'MeshNetwork (web): passive Bluetooth scanning is not supported in the browser; no scan started',
+    );
+    return { started: false };
   }
 
   async stopBluetoothDiscovery(): Promise<{ stopped: boolean }> {
-    console.log('MeshNetwork (web): Bluetooth discovery stopped (mock)');
-    return { stopped: true };
+    // startBluetoothDiscovery never starts a scan, so there is nothing to cancel.
+    return { stopped: false };
   }
 
   async getStatus(): Promise<MeshStatus> {
     const connectedCount = this.mockPeers.filter(p => p.isConnected).length;
     return {
       wifiDirectEnabled: true,
-      bluetoothEnabled: true,
+      // Real Web Bluetooth API availability, not a hardcoded true
+      bluetoothEnabled: this.bluetoothApiPresent(),
       connectedPeers: connectedCount,
       discoveredPeers: this.mockPeers.length,
       pendingMessages: this.mockMessages.length,

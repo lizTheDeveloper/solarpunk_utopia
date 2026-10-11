@@ -109,7 +109,7 @@ class Listing:
             listing_type=ListingType(data["listing_type"]),
             resource_spec_id=data["resource_spec_id"],
             agent_id=data.get("agent_id"),  # Optional for anonymous gifts
-            anonymous=data.get("anonymous", False),
+            anonymous=bool(data.get("anonymous", False)),
             location_id=data.get("location_id"),
             quantity=data.get("quantity", 1.0),
             unit=data.get("unit", "items"),

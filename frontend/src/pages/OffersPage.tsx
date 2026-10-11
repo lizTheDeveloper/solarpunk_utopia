@@ -25,7 +25,7 @@ export function OffersPage() {
   const [sortBy, setSortBy] = useState<'newest' | 'expiring' | 'nearest'>('newest');
   const [viewMode, setViewMode] = useState<'all' | 'mine'>('all');
 
-  const currentUserId = user?.id || 'demo-user';
+  const currentUserId = user?.id ?? '';
 
   // Utility to calculate urgency score (higher = more urgent)
   const calculateUrgencyScore = (availableUntil?: string): number => {
@@ -58,8 +58,10 @@ export function OffersPage() {
   // Filter and sort offers
   const filteredOffers = (offers?.filter((offer) => {
     const matchesSearch = !searchTerm ||
-      offer.resource_specification?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      offer.note?.toLowerCase().includes(searchTerm.toLowerCase());
+      (offer.title || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (offer.description || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (offer.resource_specification?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (offer.note || '').toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesCategory = selectedCategory === 'all' ||
       offer.resource_specification?.category === selectedCategory;
@@ -68,7 +70,7 @@ export function OffersPage() {
       offer.location === selectedLocation;
 
     const matchesViewMode = viewMode === 'all' ||
-      (viewMode === 'mine' && offer.agent?.id === currentUserId);
+      (viewMode === 'mine' && offer.agent_id === currentUserId);
 
     return matchesSearch && matchesCategory && matchesLocation && matchesViewMode && offer.status === 'active';
   }) || []).sort((a, b) => {
@@ -95,7 +97,7 @@ export function OffersPage() {
 
   return (
     <div className="space-y-6">
-      {/* Singleton Mode Notice */}
+      {/* Notice shown when no community is selected yet */}
       {showCommunityNotice && (
         <Card className="bg-blue-50 border-blue-200">
           <div className="flex items-start gap-3">
@@ -248,7 +250,7 @@ export function OffersPage() {
                 offer={offer}
                 onEdit={handleEdit}
                 onDelete={handleDelete}
-                isOwner={offer.agent?.id === currentUserId}
+                isOwner={offer.agent_id === currentUserId}
               />
             ))}
           </div>

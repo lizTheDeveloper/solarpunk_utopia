@@ -4,12 +4,14 @@ import { useCommunity } from '@/contexts/CommunityContext';
 import type { Intent, CreateIntentRequest } from '@/types/valueflows';
 
 export function useOffers() {
-  const { currentCommunity } = useCommunity();
+  const { currentCommunity, loading } = useCommunity();
 
   return useQuery({
     queryKey: ['offers', currentCommunity?.id],
     queryFn: () => valueflowsApi.getOffers(currentCommunity?.id),
-    enabled: !!currentCommunity,
+    // Fetch as soon as community state is resolved. People in no community
+    // yet browse network-wide listings instead of an empty screen.
+    enabled: !loading,
   });
 }
 

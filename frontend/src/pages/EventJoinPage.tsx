@@ -56,8 +56,7 @@ export function EventJoinPage() {
 
           <div className="space-y-2 mb-6">
             <p><strong>Event:</strong> {success.event_name}</p>
-            <p><strong>Your Trust Score:</strong> {success.your_trust_score.toFixed(2)}</p>
-            <p><strong>Temporary Trust Level:</strong> {success.temporary_trust_level.toFixed(2)}</p>
+            <p>You're set to take part in this event.</p>
           </div>
 
           <div className="bg-blue-50 p-4 rounded-lg mb-6">
@@ -66,7 +65,7 @@ export function EventJoinPage() {
               <li>You can now participate in this event</li>
               <li>Post offers and needs related to the event</li>
               <li>Connect with other attendees</li>
-              <li>After the event, get vouched by full members to continue</li>
+              <li>After the event, community members can vouch for you to keep taking part</li>
             </ul>
           </div>
 

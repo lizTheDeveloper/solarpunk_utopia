@@ -10,6 +10,7 @@ from typing import Optional, List
 from app.auth.middleware import require_auth
 from app.auth.models import User
 from app.auth.service import get_auth_service
+from app.api.panic import get_panic_service
 from app.models.security_status import (
     SecurityStatus,
     SecurityExplanation,
@@ -46,9 +47,14 @@ async def get_security_status(
 
         warnings = []
 
-        # Check if user has backup
-        has_backup = settings.get("has_backup", False)
-        backup_method = settings.get("backup_method")
+        # Backup state comes from the actual backup record in the panic
+        # database (seed_phrase_recoveries) - the single source of truth.
+        # The old code read a settings flag that nothing ever wrote, so
+        # has_backup was permanently False.
+        panic_service = get_panic_service()
+        backup = panic_service.get_seed_phrase_backup(current_user.id)
+        has_backup = backup is not None
+        backup_method = "seed_phrase" if has_backup else None
         security_level = settings.get("security_level", "basic")
 
         if not has_backup:

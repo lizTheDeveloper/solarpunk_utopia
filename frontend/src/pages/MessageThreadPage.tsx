@@ -130,7 +130,7 @@ export function MessageThreadPage() {
           </Button>
         </form>
         <p className="text-xs text-gray-500 mt-2">
-          Messages are E2E encrypted and delivered over DTN mesh
+          Messages are end-to-end encrypted
         </p>
       </Card>
     </div>

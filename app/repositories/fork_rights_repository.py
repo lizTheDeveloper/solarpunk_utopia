@@ -199,19 +199,58 @@ class ForkRightsRepository:
         conn.close()
         return consent
 
-    def respond_to_consent(self, consent_id: str, response: str):
-        """Respond to a connection export consent request."""
+    def get_consent(self, consent_id: str) -> Optional[ConnectionExportConsent]:
+        """Get a connection export consent request by id."""
+        conn = self._get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "SELECT * FROM connection_export_consents WHERE id = ?",
+            (consent_id,)
+        )
+
+        row = cursor.fetchone()
+        conn.close()
+
+        if not row:
+            return None
+
+        return ConnectionExportConsent(
+            id=row["id"],
+            requester_id=row["requester_id"],
+            connection_id=row["connection_id"],
+            asked_at=datetime.fromisoformat(row["asked_at"]),
+            response=row["response"],
+            responded_at=datetime.fromisoformat(row["responded_at"]) if row["responded_at"] else None,
+            expires_at=datetime.fromisoformat(row["expires_at"])
+        )
+
+    def respond_to_consent(self, consent_id: str, response: str, user_id: str) -> bool:
+        """Record a response to a connection export consent request.
+
+        Only the person the request was addressed to (``connection_id``)
+        may answer it. The ownership guard lives in the UPDATE itself so a
+        concurrent caller cannot slip a response in between an ownership
+        check and the write.
+
+        Returns:
+            True if a consent row was updated, False if the consent does
+            not exist or is not addressed to ``user_id``.
+        """
         conn = self._get_connection()
         cursor = conn.cursor()
 
         cursor.execute("""
             UPDATE connection_export_consents
             SET response = ?, responded_at = ?
-            WHERE id = ?
-        """, (response, datetime.now(UTC).isoformat(), consent_id))
+            WHERE id = ? AND connection_id = ?
+        """, (response, datetime.now(UTC).isoformat(), consent_id, user_id))
+
+        updated = cursor.rowcount == 1
 
         conn.commit()
         conn.close()
+        return updated
 
     def get_pending_consents(self, user_id: str) -> List[ConnectionExportConsent]:
         """Get pending consent requests for a user."""
