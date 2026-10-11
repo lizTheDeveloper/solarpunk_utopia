@@ -83,48 +83,81 @@ class EducationPathfinder(BaseAgent):
         Query upcoming commitments from VF database.
 
         Returns:
-            List of commitments in next 14 days
+            List of accepted/in-progress commitments due within the next 14
+            days, with real denormalized data from the VF database.
         """
-        # TODO: Query actual VF Commitments
-        # For now, return mock data
-        return [
-            {
-                "id": "commit:bob-hive-inspection",
-                "user_id": "bob",
-                "user_name": "Bob",
-                "task": "Assist with hive inspection",
-                "scheduled_date": datetime.now(timezone.utc) + timedelta(days=7),
-                "skills_needed": ["beekeeping", "safety"],
-                "process_id": "process:hive-management",
-                "bundle_id": "bundle:commit-bob-hive",
-            },
-            {
-                "id": "commit:eve-grafting",
-                "user_id": "eve",
-                "user_name": "Eve",
-                "task": "Learn fruit tree grafting",
-                "scheduled_date": datetime.now(timezone.utc) + timedelta(days=10),
-                "skills_needed": ["grafting", "tree_care"],
-                "process_id": "process:tree-propagation",
-                "bundle_id": "bundle:commit-eve-grafting",
-            },
-        ]
+        if self.db_client is None:
+            from ..clients.vf_client import VFClient
+            self.db_client = VFClient()
+
+        now = datetime.now(timezone.utc)
+        horizon = now + timedelta(days=14)
+
+        try:
+            rows = await self.db_client.get_commitments()
+        except Exception as e:
+            logger.error(f"Failed to query VF commitments: {e}")
+            return []
+
+        upcoming = []
+        for row in rows:
+            # Only work that is actually committed counts as upcoming
+            if row.get("status") not in ("accepted", "in_progress"):
+                continue
+
+            due_date = self._parse_datetime(row.get("due_date"))
+            if due_date is None or not (now <= due_date <= horizon):
+                continue
+
+            upcoming.append({
+                "id": row["id"],
+                "user_id": row["agent_id"],
+                "user_name": row.get("agent_name") or "Unknown",
+                "task": row.get("note") or row.get("action") or "",
+                "scheduled_date": due_date,
+                # The commitments schema has no required-skills field; do not
+                # invent skills that are not in the database.
+                "skills_needed": [],
+                "process_id": row.get("process_id"),
+                "bundle_id": None,
+            })
+
+        return upcoming
+
+    @staticmethod
+    def _parse_datetime(value: Any) -> Optional[datetime]:
+        """Parse an ISO timestamp from the DB (naive values are UTC)."""
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            parsed = value
+        else:
+            try:
+                parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
 
     async def _get_user_skills(self, user_id: str) -> Set[str]:
         """
-        Get user's existing skills.
+        Get user's existing skills from the VF agent_skills store.
 
         Returns:
-            Set of skill names
+            Set of skill names recorded for the user (empty when the user
+            has no recorded skills).
         """
-        # TODO: Query actual user skills from database
-        # For now, return mock data
-        user_skills_db = {
-            "bob": {"gardening", "composting"},
-            "eve": {"gardening", "permaculture", "cooking"},
-            "alice": {"beekeeping", "herbalism", "foraging"},
-        }
-        return user_skills_db.get(user_id, set())
+        if self.db_client is None:
+            from ..clients.vf_client import VFClient
+            self.db_client = VFClient()
+
+        try:
+            skills = await self.db_client.get_user_skills(user_id)
+            return set(skills)
+        except Exception as e:
+            logger.warning(f"Failed to query VF skills for {user_id}: {e}")
+            return set()
 
     async def _recommend_learning_path(
         self,
@@ -185,7 +218,7 @@ class EducationPathfinder(BaseAgent):
             title=f"Learning Path: {commitment['task']}",
             explanation=explanation,
             inputs_used=[
-                commitment["bundle_id"],
+                commitment["id"],
                 f"user_skills:{user_id}",
                 "lesson_database",
             ],

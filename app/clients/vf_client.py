@@ -467,6 +467,31 @@ class VFClient:
 
         return results
 
+    async def get_user_skills(self, agent_id: str) -> List[str]:
+        """
+        Get skills recorded for an agent (agent_skills store, migration 012).
+
+        Args:
+            agent_id: Agent whose skills to look up
+
+        Returns:
+            List of skill names. Empty when the agent has no recorded skills
+            or the skills store is not present in this database.
+        """
+        self.connect()
+        cursor = self.conn.cursor()
+        try:
+            rows = cursor.execute(
+                "SELECT skill FROM agent_skills WHERE agent_id = ? ORDER BY skill",
+                (agent_id,),
+            ).fetchall()
+        except sqlite3.OperationalError as e:
+            # Skills store absent (pre-migration database): no skill data
+            # exists, so return an honest empty result.
+            logger.warning(f"agent_skills store unavailable: {e}")
+            return []
+        return [row["skill"] for row in rows]
+
     async def get_matches(
         self,
         status: Optional[str] = None,
