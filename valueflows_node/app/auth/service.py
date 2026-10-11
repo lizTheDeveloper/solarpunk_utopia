@@ -115,6 +115,28 @@ class AuthService:
             expires_at=session.expires_at
         )
 
+    async def get_user_by_id(self, user_id: str) -> Optional[User]:
+        """Look up a user by id (None when unknown)."""
+        db = await get_db()
+
+        cursor = await db.execute(
+            "SELECT id, name, email, created_at, last_login, settings FROM users WHERE id = ?",
+            (user_id,)
+        )
+        row = await cursor.fetchone()
+
+        if not row:
+            return None
+
+        return User(
+            id=row[0],
+            name=row[1],
+            email=row[2],
+            created_at=datetime.fromisoformat(row[3]),
+            last_login=datetime.fromisoformat(row[4]) if row[4] else None,
+            settings=json.loads(row[5]) if row[5] else {}
+        )
+
     async def get_user_from_token(self, token: str) -> Optional[User]:
         """Get user from session token"""
         db = await get_db()

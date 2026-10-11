@@ -19,16 +19,17 @@ class MatchRepository(BaseRepository[Match]):
             INSERT INTO matches
             (id, offer_id, need_id, provider_id, receiver_id, status, provider_approved, receiver_approved,
              provider_approved_at, receiver_approved_at, match_score, match_reason, proposed_quantity,
-             proposed_unit, created_at, updated_at, author, signature)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             proposed_unit, community_id, created_at, updated_at, author, signature)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         params = (match.id, match.offer_id, match.need_id, match.provider_id, match.receiver_id, match.status.value,
-                 1 if match.provider_approved else 0, 1 if match.receiver_approved else 0,
-                 match.provider_approved_at.isoformat() if match.provider_approved_at else None,
-                 match.receiver_approved_at.isoformat() if match.receiver_approved_at else None,
-                 match.match_score, match.match_reason, match.proposed_quantity, match.proposed_unit,
-                 match.created_at.isoformat(), match.updated_at.isoformat() if match.updated_at else None,
-                 match.author, match.signature)
+                  1 if match.provider_approved else 0, 1 if match.receiver_approved else 0,
+                  match.provider_approved_at.isoformat() if match.provider_approved_at else None,
+                  match.receiver_approved_at.isoformat() if match.receiver_approved_at else None,
+                  match.match_score, match.match_reason, match.proposed_quantity, match.proposed_unit,
+                  match.community_id,
+                  match.created_at.isoformat(), match.updated_at.isoformat() if match.updated_at else None,
+                  match.author, match.signature)
 
         self._execute(query, params)
         self.conn.commit()

@@ -171,8 +171,8 @@ CREATE INDEX IF NOT EXISTS idx_listings_community_shelf ON listings(listing_type
 
 CREATE TABLE IF NOT EXISTS matches (
     id TEXT PRIMARY KEY,
-    offer_id TEXT NOT NULL,
-    need_id TEXT NOT NULL,
+    offer_id TEXT,  -- Nullable: one-tap matches reference a single listing
+    need_id TEXT,   -- Nullable: one-tap matches reference a single listing
     provider_id TEXT NOT NULL,
     receiver_id TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'suggested' CHECK(status IN ('suggested', 'accepted', 'rejected', 'expired')),

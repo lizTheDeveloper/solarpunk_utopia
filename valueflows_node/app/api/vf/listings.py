@@ -5,24 +5,73 @@ POST /vf/listings - Create offer/need
 GET /vf/listings - Browse offers/needs
 GET /vf/listings/{id} - Get listing details
 PATCH /vf/listings/{id} - Update listing
+POST /vf/listings/{id}/respond - One-tap response ("I'd like this" / "I can help")
 """
 
+import sqlite3
 from fastapi import APIRouter, HTTPException, Query, Depends
 from typing import Optional, List
 from datetime import datetime
 import uuid
 
 from ...models.vf.listing import Listing, ListingType
+from ...models.vf.match import Match, MatchStatus
 from ...models.vf.resource_spec import ResourceCategory
 from ...models.requests.listings import ListingCreate, ListingUpdate, ListingQuery
 from ...database import get_database
 from ...repositories.vf.listing_repo import ListingRepository
+from ...repositories.vf.match_repo import MatchRepository
+from ...repositories.vf.agent_repo import AgentRepository
 from ...services.signing_service import SigningService
 from ...services.vf_bundle_publisher import VFBundlePublisher
 from ...auth.middleware import require_auth, require_steward
 from ...auth.models import User
+from ...auth.service import get_auth_service
 
 router = APIRouter(prefix="/vf/listings", tags=["listings"])
+
+
+def ensure_user_agent(conn: sqlite3.Connection, user_id: str, name: str) -> None:
+    """Ensure an agents row exists for a user (listings/matches FK to agents)."""
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO agents (id, name, agent_type, created_at, status)
+        VALUES (?, ?, 'person', ?, 'active')
+        """,
+        (user_id, name, datetime.now().isoformat()),
+    )
+    conn.commit()
+
+
+async def user_name(user_id: Optional[str]) -> Optional[str]:
+    """Display name for a user id, or None when unknown (never a fake name)."""
+    if not user_id:
+        return None
+    user = await get_auth_service().get_user_by_id(user_id)
+    return user.name if user else None
+
+
+def _listing_with_names(listing: "Listing", agent_name: Optional[str], spec_name: Optional[str]) -> dict:
+    """Listing dict plus the human names the UI shows (never raw IDs)."""
+    data = listing.to_dict()
+    data["agent_name"] = agent_name if not listing.anonymous else None
+    data["resource_spec_name"] = spec_name
+    if not listing.anonymous and listing.agent_id:
+        data["agent"] = {"id": listing.agent_id, "name": agent_name} if agent_name else None
+    else:
+        data["agent"] = None
+    if spec_name:
+        data["resource_specification"] = {"id": listing.resource_spec_id, "name": spec_name}
+    return data
+
+
+def _spec_name(db, resource_spec_id: Optional[str]) -> Optional[str]:
+    if not resource_spec_id:
+        return None
+    row = db.conn.execute(
+        "SELECT name FROM resource_specs WHERE id = ?", (resource_spec_id,)
+    ).fetchone()
+    return row["name"] if row else None
 
 
 @router.post("", response_model=dict)
@@ -125,11 +174,26 @@ async def browse_listings(
             needs = listing_repo.find_needs(category=category_enum, location_id=location_id, status=status, limit=limit//2)
             listings = offers + needs
 
+        # Resolve spec names while the database is still open
+        spec_names = {}
+        for listing in listings:
+            if listing.resource_spec_id not in spec_names:
+                spec_names[listing.resource_spec_id] = _spec_name(db, listing.resource_spec_id)
+
         db.close()
 
+        # Resolve display names so the UI never shows raw user IDs
+        enriched = []
+        for listing in listings:
+            agent_name = None
+            if listing.agent_id:
+                agent_name = await user_name(listing.agent_id)
+            spec_name = spec_names.get(listing.resource_spec_id)
+            enriched.append(_listing_with_names(listing, agent_name, spec_name))
+
         return {
-            "listings": [l.to_dict() for l in listings],
-            "count": len(listings)
+            "listings": enriched,
+            "count": len(enriched)
         }
 
     except Exception as e:
@@ -190,13 +254,130 @@ async def get_listing(listing_id: str):
         db.connect()
         listing_repo = ListingRepository(db.conn)
         listing = listing_repo.find_by_id(listing_id)
+        spec_name = _spec_name(db, listing.resource_spec_id) if listing else None
         db.close()
 
         if not listing:
             raise HTTPException(status_code=404, detail="Listing not found")
 
-        return listing.to_dict()
+        agent_name = await user_name(listing.agent_id) if listing.agent_id else None
+        return _listing_with_names(listing, agent_name, spec_name)
 
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{listing_id}/respond", response_model=dict)
+async def respond_to_listing(
+    listing_id: str,
+    current_user: User = Depends(require_auth)
+):
+    """
+    One-tap response to a listing.
+
+    On an offer this is "I'd like this" (the caller becomes the receiver);
+    on a need it is "I can help" (the caller becomes the provider).
+
+    Creates a match between the two people with the caller's consent
+    already recorded. The other person must still accept (two-sided
+    consent) before anything is arranged.
+    """
+    try:
+        db = get_database()
+        db.connect()
+        listing_repo = ListingRepository(db.conn)
+        listing = listing_repo.find_by_id(listing_id)
+
+        if not listing:
+            db.close()
+            raise HTTPException(status_code=404, detail="Listing not found")
+
+        if listing.status != "active":
+            db.close()
+            raise HTTPException(status_code=400, detail="This listing is no longer available")
+
+        if listing.anonymous or not listing.agent_id:
+            db.close()
+            raise HTTPException(
+                status_code=400,
+                detail="This gift is anonymous - there's no one to reply to"
+            )
+
+        if listing.agent_id == current_user.id:
+            db.close()
+            raise HTTPException(status_code=400, detail="This is your own listing")
+
+        other_id = listing.agent_id
+        other_user = await get_auth_service().get_user_by_id(other_id)
+        if not other_user:
+            db.close()
+            raise HTTPException(
+                status_code=400,
+                detail="This listing's owner can't be contacted"
+            )
+
+        if listing.listing_type == ListingType.OFFER:
+            provider_id, receiver_id = other_id, current_user.id
+        else:
+            provider_id, receiver_id = current_user.id, other_id
+
+        # Idempotent: a pending response between the same two people
+        # returns the existing match instead of creating a duplicate
+        match_repo = MatchRepository(db.conn)
+        existing = None
+        created = False
+        for candidate in match_repo.find_by_agent(current_user.id):
+            if candidate.status != MatchStatus.SUGGESTED:
+                continue
+            if candidate.provider_id != provider_id or candidate.receiver_id != receiver_id:
+                continue
+            if candidate.offer_id == listing_id or candidate.need_id == listing_id:
+                existing = candidate
+                break
+
+        if existing is None:
+            ensure_user_agent(db.conn, current_user.id, current_user.name)
+            ensure_user_agent(db.conn, other_id, other_user.name)
+
+            item_name = listing.title or _spec_name(db, listing.resource_spec_id)
+            match_reason = (
+                f"{item_name} - {listing.quantity:g} {listing.unit}"
+                if item_name else "This listing"
+            )
+
+            match = Match(
+                id=f"match:{uuid.uuid4()}",
+                offer_id=listing_id if listing.listing_type == ListingType.OFFER else None,
+                need_id=listing_id if listing.listing_type == ListingType.NEED else None,
+                provider_id=provider_id,
+                receiver_id=receiver_id,
+                status=MatchStatus.SUGGESTED,
+                provider_approved=(provider_id == current_user.id),
+                receiver_approved=(receiver_id == current_user.id),
+                provider_approved_at=datetime.now() if provider_id == current_user.id else None,
+                receiver_approved_at=datetime.now() if receiver_id == current_user.id else None,
+                match_reason=match_reason,
+                proposed_quantity=listing.quantity,
+                proposed_unit=listing.unit,
+                community_id=listing.community_id,
+                created_at=datetime.now(),
+                author=current_user.id,
+            )
+            existing = match_repo.create(match)
+            created = True
+
+            publisher = VFBundlePublisher()
+            publisher.publish_vf_object(existing, "Match")
+
+        db.close()
+
+        return {
+            "status": "created" if created else "existing",
+            "match": existing.to_dict(),
+            "other_user": {"id": other_id, "name": other_user.name},
+        }
     except HTTPException:
         raise
     except Exception as e:

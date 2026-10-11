@@ -36,9 +36,10 @@ async def get_matches(status: str = None, agent_id: str = None):
             matches = match_repo.find_by_agent(agent_id)
         else:
             matches = match_repo.find_all()
-            # Filter by status if provided
-            if status:
-                matches = [m for m in matches if m.status.value == status]
+
+        # Filter by status if provided
+        if status:
+            matches = [m for m in matches if m.status.value == status]
 
         db.close()
 
@@ -192,10 +193,17 @@ async def accept_match(
             match.receiver_approved_at = datetime.now()
 
         # Update status if both approved
-        if match.provider_approved and match.receiver_approved:
+        both_approved = match.provider_approved and match.receiver_approved
+        if both_approved:
             match.status = MatchStatus.ACCEPTED
 
         updated_match = match_repo.update(match)
+
+        # Two-sided consent reached: arrange the exchange from real data
+        exchange = None
+        if both_approved:
+            from .exchanges import create_exchange_from_match
+            exchange = await create_exchange_from_match(db, updated_match)
 
         publisher = VFBundlePublisher()
         bundle = publisher.publish_vf_object(updated_match, "Match")
@@ -203,10 +211,11 @@ async def accept_match(
         db.close()
 
         return {
-            "status": "accepted" if match.status == MatchStatus.ACCEPTED else "pending_other_approval",
+            "status": "accepted" if both_approved else "pending_other_approval",
             "match": updated_match.to_dict(),
+            "exchange": exchange.to_dict() if exchange else None,
             "bundle_id": bundle["bundleId"],
-            "fully_approved": match.provider_approved and match.receiver_approved
+            "fully_approved": both_approved
         }
     except HTTPException:
         raise

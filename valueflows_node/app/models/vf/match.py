@@ -31,8 +31,8 @@ class Match:
     """
 
     id: str
-    offer_id: str  # References Listing (type=offer)
-    need_id: str   # References Listing (type=need)
+    offer_id: Optional[str]  # References Listing (type=offer); None for need-only matches
+    need_id: Optional[str]   # References Listing (type=need); None for offer-only matches
 
     # Parties
     provider_id: str  # Agent offering (from offer listing)
@@ -93,13 +93,13 @@ class Match:
         """Create Match from dictionary"""
         return cls(
             id=data["id"],
-            offer_id=data["offer_id"],
-            need_id=data["need_id"],
+            offer_id=data.get("offer_id"),
+            need_id=data.get("need_id"),
             provider_id=data["provider_id"],
             receiver_id=data["receiver_id"],
             status=MatchStatus(data.get("status", "suggested")),
-            provider_approved=data.get("provider_approved", False),
-            receiver_approved=data.get("receiver_approved", False),
+            provider_approved=bool(data.get("provider_approved", False)),
+            receiver_approved=bool(data.get("receiver_approved", False)),
             provider_approved_at=datetime.fromisoformat(data["provider_approved_at"]) if data.get("provider_approved_at") else None,
             receiver_approved_at=datetime.fromisoformat(data["receiver_approved_at"]) if data.get("receiver_approved_at") else None,
             match_score=data.get("match_score"),

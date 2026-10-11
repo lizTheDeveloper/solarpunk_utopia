@@ -13,6 +13,8 @@ from unittest.mock import Mock, patch
 from datetime import datetime
 from fastapi import HTTPException
 
+from tests.gaps.support import vf_env  # noqa: F401  (fixture)
+
 
 def _user(uid):
     from valueflows_node.app.auth.models import User
@@ -32,47 +34,75 @@ class TestMatchAcceptReject:
         from valueflows_node.app.api.vf.matches import reject_match
         assert reject_match is not None
 
-    @pytest.mark.asyncio
-    async def test_accept_match_updates_status(self):
-        """Verify accept changes match status to accepted"""
-        from valueflows_node.app.api.vf.matches import accept_match
+    def test_accept_match_updates_status(self, vf_env):
+        """Verify accept changes match status to accepted.
+
+        Real in-process database: the second (two-sided) accept also arranges
+        the exchange, so a Mock DB cannot represent this endpoint anymore.
+        """
+        import sqlite3
+        from datetime import datetime
+
+        from fastapi.testclient import TestClient
+
+        from valueflows_node.app.main import app
         from valueflows_node.app.models.vf.match import Match, MatchStatus
+        from valueflows_node.app.repositories.vf.match_repo import MatchRepository
+        from tests.gaps.support import register_user, seed_agent
 
-        # Mock database and repository
-        with patch('valueflows_node.app.api.vf.matches.get_database') as mock_db:
-            mock_conn = Mock()
-            mock_db.return_value.conn = mock_conn
+        alice, token_alice = register_user("Alice")
+        bob, token_bob = register_user("Bob")
+        seed_agent(vf_env, alice.id, "Alice")
+        seed_agent(vf_env, bob.id, "Bob")
 
-            with patch('valueflows_node.app.api.vf.matches.MatchRepository') as mock_repo_class:
-                mock_repo = Mock()
-                mock_repo_class.return_value = mock_repo
+        conn = sqlite3.connect(vf_env["vf_db_path"])
+        conn.row_factory = sqlite3.Row
+        try:
+            match_repo = MatchRepository(conn)
+            match_repo.create(Match(
+                id="match:test",
+                offer_id=None,
+                need_id=None,
+                provider_id=alice.id,
+                receiver_id=bob.id,
+                status=MatchStatus.SUGGESTED,
+                created_at=datetime.now(),
+            ))
+        finally:
+            conn.close()
 
-                # Create test match
-                test_match = Match(
-                    id="match:test",
-                    offer_id="offer:1",
-                    need_id="need:1",
-                    provider_id="agent:1",
-                    receiver_id="agent:2",
-                    status=MatchStatus.SUGGESTED,
-                    created_at=datetime.now()
-                )
+        with TestClient(app) as client:
+            # Gift-economy consent: one side accepting is not enough
+            resp = client.post(
+                "/vf/matches/match:test/accept",
+                headers={"Authorization": f"Bearer {token_bob}"},
+            )
+            assert resp.status_code == 200, resp.text
+            result = resp.json()
+            assert result["status"] == "pending_other_approval"
+            assert result["fully_approved"] is False
 
-                mock_repo.find_by_id.return_value = test_match
-                mock_repo.update.return_value = test_match
+            resp = client.post(
+                "/vf/matches/match:test/accept",
+                headers={"Authorization": f"Bearer {token_alice}"},
+            )
+            assert resp.status_code == 200, resp.text
+            result = resp.json()
+            assert result["status"] == "accepted"
+            assert result["fully_approved"] is True
 
-                with patch('valueflows_node.app.api.vf.matches.VFBundlePublisher') as mock_publisher:
-                    mock_publisher.return_value.publish_vf_object.return_value = {"bundleId": "bundle:1"}
-
-                    # Gift-economy consent: one side accepting is not enough
-                    result = await accept_match("match:test", current_user=_user("agent:2"))
-                    assert result["status"] == "pending_other_approval"
-                    assert result["fully_approved"] is False
-
-                    result = await accept_match("match:test", current_user=_user("agent:1"))
-                    assert result["status"] == "accepted"
-                    assert result["fully_approved"] is True
-                    assert mock_repo.update.called
+        conn = sqlite3.connect(vf_env["vf_db_path"])
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT status, provider_approved, receiver_approved FROM matches WHERE id = ?",
+                ("match:test",),
+            ).fetchone()
+        finally:
+            conn.close()
+        assert row["status"] == "accepted"
+        assert row["provider_approved"] == 1
+        assert row["receiver_approved"] == 1
 
     @pytest.mark.asyncio
     async def test_reject_match_updates_status(self):
