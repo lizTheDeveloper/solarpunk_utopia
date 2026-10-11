@@ -24,7 +24,7 @@ export function NeedsPage() {
   const [selectedLocation, setSelectedLocation] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'all' | 'mine'>('all');
 
-  const currentUserId = user?.id || 'demo-user';
+  const currentUserId = user?.id ?? '';
 
   const handleEdit = (need: Intent) => {
     navigate(`/needs/${need.id}/edit`);
@@ -43,8 +43,10 @@ export function NeedsPage() {
   // Filter needs
   const filteredNeeds = needs?.filter((need) => {
     const matchesSearch = !searchTerm ||
-      need.resource_specification?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      need.note?.toLowerCase().includes(searchTerm.toLowerCase());
+      (need.title || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (need.description || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (need.resource_specification?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (need.note || '').toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesCategory = selectedCategory === 'all' ||
       need.resource_specification?.category === selectedCategory;
@@ -53,7 +55,7 @@ export function NeedsPage() {
       need.location === selectedLocation;
 
     const matchesViewMode = viewMode === 'all' ||
-      (viewMode === 'mine' && need.agent?.id === currentUserId);
+      (viewMode === 'mine' && need.agent_id === currentUserId);
 
     return matchesSearch && matchesCategory && matchesLocation && matchesViewMode && need.status === 'active';
   }) || [];
@@ -61,37 +63,8 @@ export function NeedsPage() {
   // Get unique locations
   const locations = Array.from(new Set(needs?.map(n => n.location).filter(Boolean))) as string[];
 
-  // Check if community is selected
-  if (!currentCommunity) {
-    return (
-      <div className="space-y-6">
-        <div className="text-center py-12">
-          <div className="inline-block p-6 bg-blue-50 rounded-full mb-4">
-            <Users className="w-16 h-16 text-blue-600" />
-          </div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">No Community Selected</h2>
-          <p className="text-gray-600 mb-6 max-w-md mx-auto">
-            Select a community to view and express needs within your community.
-          </p>
-          <div className="flex gap-3 justify-center">
-            <Button
-              onClick={() => navigate('/communities')}
-              aria-label="Browse available communities to join"
-            >
-              Browse Communities
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => navigate('/communities/create')}
-              aria-label="Create a new community"
-            >
-              Create Community
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  // Show network-wide needs if no community selected
+  const showCommunityNotice = !currentCommunity;
 
   if (error) {
     return <ErrorMessage message="Failed to load needs. Please try again later." />;
@@ -99,6 +72,35 @@ export function NeedsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Network-wide notice when no community is selected */}
+      {showCommunityNotice && (
+        <Card className="bg-blue-50 border-blue-200">
+          <div className="flex items-start gap-3">
+            <Users className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <h3 className="font-semibold text-blue-900 mb-1">Browsing Network-Wide Needs</h3>
+              <p className="text-sm text-blue-800 mb-2">
+                You're viewing needs from across the entire network. Join a community to see local needs prioritized.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => navigate('/communities')}
+                  className="text-sm text-blue-700 hover:text-blue-900 underline"
+                >
+                  Browse communities
+                </button>
+                <span className="text-blue-400">•</span>
+                <button
+                  onClick={() => navigate('/communities/create')}
+                  className="text-sm text-blue-700 hover:text-blue-900 underline"
+                >
+                  Create a community
+                </button>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -208,7 +210,7 @@ export function NeedsPage() {
                 need={need}
                 onEdit={handleEdit}
                 onDelete={handleDelete}
-                isOwner={need.agent?.id === currentUserId}
+                isOwner={need.agent_id === currentUserId}
               />
             ))}
           </div>

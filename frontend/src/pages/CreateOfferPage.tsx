@@ -16,6 +16,18 @@ export function CreateOfferPage() {
   const { currentCommunity } = useCommunity();
   const { user, isAuthenticated, loading } = useAuth();
 
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [unit, setUnit] = useState('kg');
+  const [location, setLocation] = useState('');
+  const [availableFrom, setAvailableFrom] = useState('');
+  const [availableUntil, setAvailableUntil] = useState('');
+  const [visibility, setVisibility] = useState<'my_cell' | 'my_community' | 'trusted_network' | 'anyone_local' | 'network_wide'>('trusted_network');
+  const [anonymous, setAnonymous] = useState(false);  // GAP-61: Emma Goldman
+  const [errors, setErrors] = useState<string[]>([]);
+  const [success, setSuccess] = useState(false);
+
   // Redirect to login if not authenticated (unless anonymous gift)
   useEffect(() => {
     if (!loading && !isAuthenticated) {
@@ -32,35 +44,8 @@ export function CreateOfferPage() {
     return null; // Redirect will handle this
   }
 
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string>('');
-  const [quantity, setQuantity] = useState('');
-  const [unit, setUnit] = useState('kg');
-  const [location, setLocation] = useState('');
-  const [availableFrom, setAvailableFrom] = useState('');
-  const [availableUntil, setAvailableUntil] = useState('');
-  const [visibility, setVisibility] = useState<'my_cell' | 'my_community' | 'trusted_network' | 'anyone_local' | 'network_wide'>('trusted_network');
-  const [anonymous, setAnonymous] = useState(false);  // GAP-61: Emma Goldman
-  const [errors, setErrors] = useState<string[]>([]);
-  const [success, setSuccess] = useState(false);
-
   // Optional community notice (not blocking)
   const showCommunityNotice = !currentCommunity;
-
-  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setPhoto(file);
-      // Create preview URL
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setPhotoPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,10 +74,6 @@ export function CreateOfferPage() {
     }
 
     try {
-      // TODO: Handle photo upload - for now we'll store the base64 in description
-      // In production, this should upload to storage service and store URL
-      const photoData = photoPreview ? `\n\n[Photo: ${photoPreview.slice(0, 100)}...]` : '';
-
       await createOffer.mutateAsync({
         listing_type: 'offer',
         agent_id: anonymous ? undefined : user.id, // No agent for anonymous gifts (GAP-61); user exists due to auth check
@@ -104,7 +85,7 @@ export function CreateOfferPage() {
         location_id: location || undefined,
         available_from: availableFrom || undefined,
         available_until: availableUntil || undefined,
-        description: description + photoData,
+        description,
         community_id: currentCommunity?.id,
         visibility,
       });
@@ -238,27 +219,6 @@ export function CreateOfferPage() {
                 placeholder="Tell us more about what you're offering... condition, how to use it, why you're giving it away..."
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-solarpunk-500 focus:border-solarpunk-500"
               />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Photo (optional)
-              </label>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handlePhotoChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-solarpunk-500 focus:border-solarpunk-500"
-              />
-              {photoPreview && (
-                <div className="mt-3">
-                  <img
-                    src={photoPreview}
-                    alt="Preview"
-                    className="max-w-xs rounded-lg border-2 border-solarpunk-300"
-                  />
-                </div>
-              )}
             </div>
 
           </div>

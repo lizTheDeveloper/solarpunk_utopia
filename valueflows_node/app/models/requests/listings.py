@@ -72,6 +72,16 @@ class ListingCreate(BaseModel):
     # Optional resource instance reference
     resource_instance_id: Optional[str] = Field(None, max_length=200)
 
+    # Community scoping (GAP-03): None = network-wide
+    community_id: Optional[str] = Field(None, max_length=200)
+
+    # Visibility control (inter-community-sharing)
+    # If None, uses the poster's sharing_preference
+    visibility: Optional[str] = Field(
+        None,
+        pattern="^(my_cell|my_community|trusted_network|anyone_local|network_wide)$"
+    )
+
     @field_validator('resource_spec_id')
     @classmethod
     def validate_resource_spec_id(cls, v: str) -> str:

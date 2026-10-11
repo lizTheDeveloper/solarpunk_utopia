@@ -4,12 +4,12 @@ import { useCommunity } from '@/contexts/CommunityContext';
 import type { Exchange, CreateExchangeRequest, CreateEventRequest } from '@/types/valueflows';
 
 export function useExchanges() {
-  const { currentCommunity } = useCommunity();
+  const { currentCommunity, loading } = useCommunity();
 
   return useQuery({
     queryKey: ['exchanges', currentCommunity?.id],
     queryFn: () => valueflowsApi.getExchanges(currentCommunity?.id),
-    enabled: !!currentCommunity,
+    enabled: !loading,
   });
 }
 
@@ -58,12 +58,12 @@ export function useCreateEvent() {
 }
 
 export function useMatches() {
-  const { currentCommunity } = useCommunity();
+  const { currentCommunity, loading } = useCommunity();
 
   return useQuery({
     queryKey: ['matches', currentCommunity?.id],
     queryFn: () => valueflowsApi.getMatches(currentCommunity?.id),
-    enabled: !!currentCommunity,
+    enabled: !loading,
   });
 }
 
