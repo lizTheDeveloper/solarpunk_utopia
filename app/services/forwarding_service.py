@@ -30,10 +30,12 @@ class ForwardingService:
         Get bundles ready for forwarding, ordered by priority.
 
         Before reading the pending queue, locally-created bundles in the
-        outbox are transitioned to pending so they are actually eligible
-        for forwarding. Without this, created bundles (alerts, updates,
-        media, API-created) would sit in the outbox forever and the sync
-        worker (GET /sync/pull) would never return them.
+        outbox and received bundles in the inbox are transitioned to
+        pending so they are actually eligible for forwarding. Without
+        this, created bundles (alerts, updates, media, API-created) would
+        sit in the outbox forever and received bundles would sit in the
+        inbox forever, and the sync worker (GET /sync/pull) would never
+        return them.
 
         Priority order:
         1. emergency (never defer)
@@ -49,6 +51,10 @@ class ForwardingService:
 
         # Transition outbox -> pending so new bundles are forwardable
         await self._drain_outbox_to_pending()
+
+        # Transition inbox -> pending so received bundles are forwardable
+        # (store-and-forward: this node custodies what it receives)
+        await self._drain_inbox_to_pending()
 
         # Emergency bundles (highest priority)
         emergency = await QueueManager.dequeue(
@@ -155,8 +161,11 @@ class ForwardingService:
 
         Steps:
         1. Check if forwarding is allowed
-        2. Increment hop count
-        3. Return bundle for transmission
+        2. Increment hop count and persist it (GAP-164): hopCount is how
+           many custody transfers the bundle has undergone, so the
+           persisted value is what makes the hop limit enforce itself on
+           the next pull. The bundle is mutated in place, so the caller
+           should serve the (now incremented) bundle object.
 
         Args:
             bundle: Bundle to forward
@@ -176,12 +185,16 @@ class ForwardingService:
         if not can_forward:
             return False, f"Cannot forward: {reason}"
 
-        # Increment hop count
+        # Increment hop count and persist it in the database
         bundle.increment_hop_count()
+        persisted = await QueueManager.update_hop_count(
+            bundle.bundleId, bundle.hopCount
+        )
+        if not persisted:
+            logger.warning(
+                f"Could not persist hopCount for {bundle.bundleId} (not in any queue?)"
+            )
 
-        # Update in database
-        # Note: In a real implementation, we'd update the bundle in the database
-        # For now, we just return success
         return True, "Bundle ready for forwarding"
 
     async def move_to_pending(self, bundle_id: str) -> bool:
@@ -241,6 +254,47 @@ class ForwardingService:
                 break
         if moved:
             logger.info(f"Drained {moved} bundle(s) from outbox to pending")
+        return moved
+
+    async def _drain_inbox_to_pending(self) -> int:
+        """
+        Move all bundles from the inbox queue to the pending queue.
+
+        The inbox holds received bundles; the pending queue holds bundles
+        eligible for opportunistic forwarding. Store-and-forward means
+        this node must custody-forward what it receives, so without this
+        transition received bundles would never be forwarded. Idempotent:
+        a no-op when the inbox is empty.
+
+        Returns:
+            Number of bundles moved.
+        """
+        moved = 0
+        # Loop until the inbox is empty (new bundles can only enter the
+        # inbox via receive_bundle, so this terminates).
+        while True:
+            inbox_bundles = await QueueManager.list_queue(
+                QueueName.INBOX, limit=500
+            )
+            if not inbox_bundles:
+                break
+            moved_this_pass = 0
+            for bundle in inbox_bundles:
+                if await QueueManager.move(
+                    bundle.bundleId,
+                    QueueName.INBOX,
+                    QueueName.PENDING
+                ):
+                    moved_this_pass += 1
+                else:
+                    logger.error(f"Could not move bundle {bundle.bundleId} from inbox to pending")
+            moved += moved_this_pass
+            if moved_this_pass == 0:
+                # Every remaining bundle failed to move: stop rather than spin
+                # forever; they are retried on the next sync.
+                break
+        if moved:
+            logger.info(f"Drained {moved} bundle(s) from inbox to pending")
         return moved
 
     async def mark_delivered(self, bundle_id: str) -> bool:

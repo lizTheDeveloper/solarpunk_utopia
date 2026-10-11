@@ -309,8 +309,11 @@ class ReceiptService:
         """
         from ..models import QueueName
 
-        # Search inbox for receipts
-        all_bundles = await QueueManager.list_queue(QueueName.INBOX, limit=1000)
+        # Search inbox and pending for receipts (get_bundles_for_forwarding
+        # drains the inbox into pending, so receipts live in either queue).
+        all_bundles = []
+        for queue in (QueueName.INBOX, QueueName.PENDING):
+            all_bundles.extend(await QueueManager.list_queue(queue, limit=1000))
 
         receipts = []
         for bundle in all_bundles:

@@ -114,8 +114,13 @@ class Bundle(BaseModel):
         """
         Convert bundle to canonical JSON for signing/hashing.
         Excludes bundleId and signature for content-addressing.
+
+        hopCount is excluded too: it changes on every custody transfer,
+        so the bundle's identity and the author's signature must survive
+        forwarding (the hop count is a mutable routing attribute, like the
+        DTN control block, not signed content).
         """
-        data = self.model_dump(exclude={'bundleId', 'signature'})
+        data = self.model_dump(exclude={'bundleId', 'signature', 'hopCount'})
         # Convert datetime objects to ISO format
         data['createdAt'] = self.createdAt.isoformat()
         data['expiresAt'] = self.expiresAt.isoformat()

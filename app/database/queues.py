@@ -191,6 +191,27 @@ class QueueManager:
         return cursor.rowcount > 0
 
     @staticmethod
+    async def update_hop_count(bundle_id: str, hop_count: int) -> bool:
+        """Persist a bundle's hopCount after a custody transfer (GAP-164).
+
+        The hop count is how many times the bundle has been handed to a
+        peer; persisting it is what makes the hop limit actually enforce
+        itself on later pulls.
+
+        Returns:
+            True if a bundle row was updated.
+        """
+        db = await get_db()
+        cursor = await db.execute(
+            """
+            UPDATE bundles SET hopCount = ? WHERE bundleId = ?
+            """,
+            (hop_count, bundle_id),
+        )
+        await db.commit()
+        return cursor.rowcount > 0
+
+    @staticmethod
     async def get_bundle(bundle_id: str) -> Optional[Bundle]:
         """Get a specific bundle by ID"""
         db = await get_db()

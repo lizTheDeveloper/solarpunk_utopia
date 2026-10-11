@@ -3,8 +3,12 @@ from typing import List, Optional
 from pydantic import BaseModel
 
 from ..models import Bundle, Priority, QueueName
-from ..services import BundleService, CryptoService, ForwardingService, CacheService
+from ..models.peer import PeerRecord, PeerRegister
+from ..services import BundleService, CryptoService, ForwardingService, CacheService, PeerRegistry
 from ..database import QueueManager
+from ..auth.middleware import require_auth
+from ..auth.models import User
+from ..auth.peer_auth import PeerIdentity, require_peer_auth
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
@@ -16,14 +20,6 @@ class BundleIndex(BaseModel):
     createdAt: str
     expiresAt: str
     sizeBytes: int
-
-
-class SyncRequest(BaseModel):
-    """Request for syncing bundles with a peer"""
-    peer_id: str
-    max_bundles: int = 100
-    peer_trust_score: float = 0.5
-    peer_is_local: bool = True
 
 
 class SyncResponse(BaseModel):
@@ -84,22 +80,21 @@ async def get_bundle_index(
 @router.post("/request", response_model=SyncResponse)
 async def request_bundles(
     bundle_ids: List[str],
-    forwarding_service: ForwardingService = Depends(get_forwarding_service),
-    peer_trust_score: float = 0.5,
-    peer_is_local: bool = True
+    peer: PeerIdentity = Depends(require_peer_auth),
+    forwarding_service: ForwardingService = Depends(get_forwarding_service)
 ):
     """
     Request specific bundles by ID.
 
     This endpoint is called by a peer after reviewing the bundle index.
-    Only bundles that pass audience enforcement will be returned.
+    The caller must be a registered peer node (X-Peer-* signature headers);
+    trust score and locality for audience enforcement come from the local
+    registry record for the authenticated peer, never from the request.
+    Only bundles that pass audience enforcement will be returned, and each
+    bundle served has its hop count incremented and persisted.
 
     Request body:
     - bundle_ids: List of bundle IDs to request
-
-    Query parameters:
-    - peer_trust_score: Trust score of requesting peer
-    - peer_is_local: Whether peer is in local community
     """
     try:
         bundles_to_send = []
@@ -109,11 +104,12 @@ async def request_bundles(
             if not bundle:
                 continue
 
-            # Check if we can forward this bundle to the peer
-            can_forward, reason = forwarding_service.can_forward_to_peer(
+            # Check if we can forward this bundle to the peer and record
+            # the custody transfer (hop count increment + persist)
+            can_forward, reason = await forwarding_service.forward_bundle(
                 bundle,
-                peer_trust_score,
-                peer_is_local
+                peer.trust_score,
+                peer.is_local
             )
 
             if can_forward:
@@ -188,20 +184,20 @@ async def push_bundles(
 @router.get("/pull", response_model=SyncResponse)
 async def pull_bundles(
     max_bundles: int = 100,
-    peer_trust_score: float = 0.5,
-    peer_is_local: bool = True,
+    peer: PeerIdentity = Depends(require_peer_auth),
     forwarding_service: ForwardingService = Depends(get_forwarding_service)
 ):
     """
     Pull bundles ready for forwarding to a peer.
 
-    This is a convenience endpoint that combines getting the forwarding queue
-    and filtering by audience enforcement.
+    The caller must be a registered peer node (X-Peer-* signature headers).
+    Trust score and locality for audience enforcement come from the local
+    registry record for the authenticated peer, never from the request.
+    Bundles at their hop limit are not returned; each bundle served has
+    its hop count incremented and persisted.
 
     Query parameters:
     - max_bundles: Maximum number of bundles to return (default: 100)
-    - peer_trust_score: Trust score of requesting peer (default: 0.5)
-    - peer_is_local: Whether peer is in local community (default: true)
 
     Returns bundles ordered by priority (emergency first).
     """
@@ -209,13 +205,13 @@ async def pull_bundles(
         # Get bundles ready for forwarding
         candidates = await forwarding_service.get_bundles_for_forwarding(max_bundles)
 
-        # Filter by audience enforcement
+        # Filter by audience enforcement and record custody transfers
         bundles_to_send = []
         for bundle in candidates:
-            can_forward, reason = forwarding_service.can_forward_to_peer(
+            can_forward, reason = await forwarding_service.forward_bundle(
                 bundle,
-                peer_trust_score,
-                peer_is_local
+                peer.trust_score,
+                peer.is_local
             )
 
             if can_forward:
@@ -254,3 +250,48 @@ async def get_sync_stats(
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get stats: {str(e)}")
+
+
+# --- Peer node registry management -------------------------------------
+#
+# The local operator records which peer nodes this node knows: their
+# Ed25519 public key, a trust score, and whether they are in the local
+# community. Sync endpoints derive peer trust from these records only.
+
+
+@router.post("/peers", response_model=PeerRecord)
+async def register_peer(
+    record: PeerRegister,
+    current_user: User = Depends(require_auth)
+):
+    """
+    Record (or update) a peer node in the local registry.
+
+    The peer's public key is obtained out-of-band; this endpoint stores it
+    with the trust score and locality the operator assigns.
+    """
+    return await PeerRegistry.register_peer(
+        peer_id=record.peer_id,
+        public_key_pem=record.public_key,
+        trust_score=record.trust_score,
+        is_local=record.is_local
+    )
+
+
+@router.get("/peers", response_model=List[PeerRecord])
+async def list_peers(
+    current_user: User = Depends(require_auth)
+):
+    """List the peer nodes recorded in the local registry."""
+    return await PeerRegistry.list_peers()
+
+
+@router.delete("/peers/{peer_id}")
+async def delete_peer(
+    peer_id: str,
+    current_user: User = Depends(require_auth)
+):
+    """Remove a peer node from the local registry (revocation)."""
+    if not await PeerRegistry.delete_peer(peer_id):
+        raise HTTPException(status_code=404, detail="Unknown peer")
+    return {"success": True, "peer_id": peer_id}
