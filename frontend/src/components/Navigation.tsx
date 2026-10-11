@@ -9,6 +9,7 @@ import {
   User,
   Plus,
   MoreHorizontal,
+  Refrigerator,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { PRODUCT_NAME } from '@/utils/branding';
@@ -26,6 +27,7 @@ export const everydayNavItems = [
   { path: '/offers', label: 'Offers', icon: Gift },
   { path: '/needs', label: 'Needs', icon: Heart },
   { path: '/community-shelf', label: 'Shelf', icon: Package },
+  { path: '/fridges', label: 'Sharing', icon: Refrigerator },
   { path: '/messages', label: 'Messages', icon: MessageCircle },
   { path: '/profile', label: 'Profile', icon: User },
 ];
@@ -181,7 +183,7 @@ export function Navigation() {
         </div>
 
         {/* Everyday items - tab bar on phones, always visible, always one tap */}
-        <div className="md:hidden grid grid-cols-6 border-t border-gray-100" role="navigation" aria-label="Everyday pages">
+        <div className="md:hidden grid grid-cols-7 border-t border-gray-100" role="navigation" aria-label="Everyday pages">
           {everydayNavItems.map((item) => (
             <NavLink
               key={item.path}

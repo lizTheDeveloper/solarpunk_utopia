@@ -1,6 +1,6 @@
 /**
  * Navigation acceptance (360px-first shell):
- * - everyday nav is exactly Home, Offers, Needs, Shelf, Messages, Profile
+ * - everyday nav is exactly Home, Offers, Needs, Shelf, Sharing (spots), Messages, Profile
  * - AI Helpers, Knowledge, Network, Power dynamics are NOT in the everyday
  *   nav; they live on the More page
  * - one clear "New" action that offers "Share something" / "Ask for something"
@@ -49,12 +49,13 @@ function LocationProbe() {
 describe('everyday navigation', () => {
   afterEach(() => cleanup());
 
-  it('is exactly Home, Offers, Needs, Shelf, Messages, Profile', () => {
+  it('is exactly Home, Offers, Needs, Shelf, Sharing, Messages, Profile', () => {
     expect(everydayNavItems.map((item) => item.label)).toEqual([
       'Home',
       'Offers',
       'Needs',
       'Shelf',
+      'Sharing',
       'Messages',
       'Profile',
     ]);
@@ -63,12 +64,13 @@ describe('everyday navigation', () => {
       '/offers',
       '/needs',
       '/community-shelf',
+      '/fridges',
       '/messages',
       '/profile',
     ]);
   });
 
-  it('shows the six everyday items, a New action and More - not the secondary pages', () => {
+  it('shows the seven everyday items, a New action and More - not the secondary pages', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <Navigation />
@@ -76,7 +78,7 @@ describe('everyday navigation', () => {
       </MemoryRouter>
     );
 
-    for (const label of ['Home', 'Offers', 'Needs', 'Shelf', 'Messages', 'Profile']) {
+    for (const label of ['Home', 'Offers', 'Needs', 'Shelf', 'Sharing', 'Messages', 'Profile']) {
       expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1);
     }
     expect(screen.getByRole('button', { name: /new/i })).toBeInTheDocument();

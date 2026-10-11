@@ -31,6 +31,8 @@ PUBLIC = {
     ("GET", "/vouch/thresholds"),
     ("GET", "/api/language-justice/supported"), ("GET", "/api/language-justice/translations/{language_code}"),
     ("GET", "/api/mycelial-strike/health"), ("GET", "/api/fork-rights/health"), ("GET", "/api/mourning/health"),
+    # a fridge is on the street; reading it creates no record about anyone
+    ("GET", "/api/fridges"), ("GET", "/api/fridges/{fridge_id}"),
 }
 # Node-to-node DTN sync: callers are peers, not users. Peer authentication is GAP-164.
 PEER = re.compile(r"^/sync/")

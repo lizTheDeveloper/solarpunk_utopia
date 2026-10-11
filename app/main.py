@@ -71,11 +71,14 @@ from .api.security_status import router as security_status_router
 from .api.mourning import router as mourning_router
 from .api.node_config import router as node_config_router
 from .api.bluetooth import router as bluetooth_router
+from .api.fridges import router as fridges_router
 from .services import TTLService, CryptoService, CacheService
 from .services.node_config_service import get_node_config_service
 from .middleware import CSRFMiddleware, PrometheusMetricsMiddleware, metrics_endpoint, init_metrics
 from .middleware.correlation_id import CorrelationIdMiddleware
 import sys
+from app import logging_privacy
+logging_privacy.install()
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from mesh_naming.mesh_dns import get_mesh_naming
 
@@ -240,7 +243,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -303,6 +306,7 @@ app.include_router(security_status_router)
 app.include_router(mourning_router)
 app.include_router(node_config_router)
 app.include_router(bluetooth_router)
+app.include_router(fridges_router)
 
 
 @app.get("/")
