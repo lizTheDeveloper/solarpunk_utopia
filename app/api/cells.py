@@ -41,6 +41,9 @@ class CellMembership(BaseModel):
     joined_at: str
     vouched_by: Optional[str] = None
     is_active: bool = True
+    # Display names resolved server-side so the UI never shows raw user IDs
+    display_name: Optional[str] = None
+    vouched_by_name: Optional[str] = None
 
 
 class CreateCellRequest(BaseModel):
@@ -226,14 +229,17 @@ async def get_cell(cell_id: str, _caller: User = Depends(require_auth)):
 
 @router.get("/{cell_id}/members", response_model=List[CellMembership])
 async def get_cell_members(cell_id: str, _caller: User = Depends(require_auth)):
-    """Get all members of a cell"""
+    """Get all members of a cell (with display names, never raw IDs)"""
     db = await get_db()
 
     cursor = await db.execute("""
-        SELECT id, cell_id, user_id, role, joined_at, vouched_by, is_active
-        FROM cell_memberships
-        WHERE cell_id = ? AND is_active = 1
-        ORDER BY role DESC, joined_at ASC
+        SELECT cm.id, cm.cell_id, cm.user_id, cm.role, cm.joined_at, cm.vouched_by, cm.is_active,
+               u.name, vu.name
+        FROM cell_memberships cm
+        LEFT JOIN users u ON u.id = cm.user_id
+        LEFT JOIN users vu ON vu.id = cm.vouched_by
+        WHERE cm.cell_id = ? AND cm.is_active = 1
+        ORDER BY cm.role DESC, cm.joined_at ASC
     """, (cell_id,))
 
     rows = await cursor.fetchall()
@@ -247,7 +253,9 @@ async def get_cell_members(cell_id: str, _caller: User = Depends(require_auth)):
             role=row[3],
             joined_at=row[4],
             vouched_by=row[5],
-            is_active=bool(row[6])
+            is_active=bool(row[6]),
+            display_name=row[7],
+            vouched_by_name=row[8]
         ))
 
     return members

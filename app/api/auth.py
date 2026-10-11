@@ -41,16 +41,20 @@ async def register(user_data: UserCreate):
     """
     Create an account with a name and password.
 
-    An existing name is refused (409) — register never logs into an
+    An existing name is refused (409) - register never logs into an
     existing account (that was name-only impersonation).
     """
     auth_service = get_auth_service()
     try:
-        return await auth_service.register(user_data)
+        result = await auth_service.register(user_data)
     except AuthService.WeakPassword as e:
         raise HTTPException(status_code=422, detail=str(e))
     except AuthService.NameTaken:
         raise HTTPException(status_code=409, detail="That name is already taken")
+
+    await _provision_message_keys(result.user.id)
+
+    return result
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -58,15 +62,35 @@ async def login(request: LoginRequest):
     """
     Log in with name and password.
 
-    Every failure — unknown name, wrong password, too many attempts, or an
-    account that has not set a password yet — gets the same 401, so the
+    Every failure - unknown name, wrong password, too many attempts, or an
+    account that has not set a password yet - gets the same 401, so the
     response does not reveal which names exist.
     """
     auth_service = get_auth_service()
     result = await auth_service.login(request.name, request.password)
     if not result:
         raise HTTPException(status_code=401, detail="Invalid name or password")
+
+    # Legacy accounts may predate key provisioning; make sure messaging
+    # works for them too. A key failure must not lock the user out of
+    # login - messaging will report its own honest error instead.
+    await _provision_message_keys(result.user.id)
+
     return result
+
+
+async def _provision_message_keys(user_id: str) -> None:
+    """Idempotent E2E keypair provisioning; logged, never fatal to auth."""
+    import logging
+    try:
+        from app.database import get_db
+        from app.api.messages import ensure_user_message_keys
+        db = await get_db()
+        await ensure_user_message_keys(db, user_id)
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "message_key_provisioning_failed user_id=%s", user_id
+        )
 
 
 @router.post("/set-password")

@@ -85,6 +85,9 @@ class MessageThread(BaseModel):
     last_message_at: Optional[str] = None
     last_message_preview: Optional[str] = None
     unread_count: int = 0
+    # participant id -> display name (resolved server-side; missing when
+    # the user no longer exists, in which case the UI shows a fallback)
+    participant_names: Optional[dict] = None
 
 
 class SendMessageRequest(BaseModel):
@@ -141,6 +144,54 @@ async def _decrypt_for_participant(
             "decryption_failed message_id=%s user_id=%s", message_id, user_id
         )
         return None
+
+
+async def ensure_user_message_keys(db, user_id: str) -> bool:
+    """Idempotently provision the user's X25519 E2E keypair on this node.
+
+    Returns True when the user has a usable keypair afterwards.
+    """
+    cursor = await db.execute(
+        """
+        SELECT public_key, private_key
+        FROM user_keys WHERE user_id = ?
+        """,
+        (user_id,)
+    )
+    row = await cursor.fetchone()
+
+    if row:
+        return bool(row[1])
+
+    private_key, public_key = generate_x25519_keypair()
+    attestation_pub, attestation_sig = sign_keypair_attestation(private_key, public_key)
+
+    # Sanity-check the attestation round-trips before persisting
+    if not verify_keypair_attestation(
+        public_key,
+        base64.b64decode(attestation_pub),
+        base64.b64decode(attestation_sig),
+    ):
+        raise HTTPException(status_code=500, detail="Key attestation verification failed")
+
+    public_key_b64 = base64.b64encode(public_key).decode()
+    private_key_b64 = base64.b64encode(private_key).decode()
+    signature_doc = json.dumps(
+        {"ed25519_public_key": attestation_pub, "signature": attestation_sig}
+    )
+    now = datetime.now(timezone.utc).isoformat()
+
+    await db.execute(
+        """
+        INSERT INTO user_keys (
+            user_id, public_key, public_key_signature, key_created_at, private_key
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        (user_id, public_key_b64, signature_doc, now, private_key_b64),
+    )
+    await db.commit()
+
+    return True
 
 
 @router.post("/keys", response_model=UserKeyInfo)
@@ -409,6 +460,67 @@ async def send_message(
     )
 
 
+class Person(BaseModel):
+    id: str
+    name: str
+    sources: List[str]  # "circle" (cell membership) and/or "thread"
+
+
+@router.get("/people", response_model=List[Person])
+async def get_people(user: User = Depends(require_auth)):
+    """
+    People you can send a message to, by name.
+
+    Union of your cell (circle) members and the participants of your
+    message threads. Names are resolved server-side; people whose account
+    no longer exists are omitted rather than shown as a raw ID.
+    """
+    db = await get_db()
+
+    found: dict = {}  # id -> set(sources)
+
+    # Circle members (shared cell), excluding self
+    cursor = await db.execute("""
+        SELECT cm.user_id
+        FROM cell_memberships cm
+        WHERE cm.is_active = 1
+          AND cm.user_id != ?
+          AND cm.cell_id IN (
+              SELECT cm2.cell_id FROM cell_memberships cm2
+              WHERE cm2.user_id = ? AND cm2.is_active = 1
+          )
+    """, (user.id, user.id))
+    for row in await cursor.fetchall():
+        found.setdefault(row[0], set()).add("circle")
+
+    # Message thread participants, excluding self
+    cursor = await db.execute(
+        "SELECT participants FROM message_threads WHERE participants LIKE ?",
+        (f'%"{user.id}"%',)
+    )
+    for row in await cursor.fetchall():
+        for participant in json.loads(row[0]):
+            if participant != user.id:
+                found.setdefault(participant, set()).add("thread")
+
+    if not found:
+        return []
+
+    # Resolve display names; drop people with no account (no fake names)
+    ids = list(found.keys())
+    placeholders = ",".join("?" * len(ids))
+    cursor = await db.execute(
+        f"SELECT id, name FROM users WHERE id IN ({placeholders})",
+        tuple(ids)
+    )
+    people = []
+    for row in await cursor.fetchall():
+        people.append(Person(id=row[0], name=row[1], sources=sorted(found[row[0]])))
+
+    people.sort(key=lambda p: p.name.lower())
+    return people
+
+
 @router.get("/inbox", response_model=List[Message])
 async def get_inbox(
     user: User = Depends(require_auth),
@@ -459,7 +571,7 @@ async def get_inbox(
 async def get_threads(
     user: User = Depends(require_auth)
 ):
-    """Get all message threads for the current user"""
+    """Get all message threads for the current user (with participant names)"""
     db = await get_db()
 
     cursor = await db.execute("""
@@ -472,6 +584,21 @@ async def get_threads(
 
     rows = await cursor.fetchall()
 
+    # Collect all participant ids to resolve names in one query
+    all_participants = set()
+    for row in rows:
+        all_participants.update(json.loads(row[2]))
+
+    names: dict = {}
+    if all_participants:
+        placeholders = ",".join("?" * len(all_participants))
+        cursor = await db.execute(
+            f"SELECT id, name FROM users WHERE id IN ({placeholders})",
+            tuple(all_participants)
+        )
+        for row in await cursor.fetchall():
+            names[row[0]] = row[1]
+
     threads = []
     for row in rows:
         threads.append(MessageThread(
@@ -483,7 +610,8 @@ async def get_threads(
             created_at=row[5],
             last_message_at=row[6],
             last_message_preview=row[7],
-            unread_count=row[8]
+            unread_count=row[8],
+            participant_names=names
         ))
 
     return threads
