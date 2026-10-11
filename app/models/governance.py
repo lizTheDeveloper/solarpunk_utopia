@@ -5,7 +5,7 @@ Tracks participation in decision-making while respecting silence and privacy.
 """
 
 from pydantic import BaseModel, Field
-from typing import List, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from datetime import datetime, timedelta
 from enum import Enum
 import uuid
@@ -144,6 +144,11 @@ class VoteOutreach(BaseModel):
     message: str
     purge_at: datetime  # Set to vote closes_at
     created_at: datetime = Field(default_factory=datetime.now)
+    # Honest delivery state of the notification transport (GAP-170):
+    # {"status": "queued"|"partial"|"unavailable", "delivered_to": [...],
+    #  "bundle_ids": {...}, "reason": ...}. Ephemeral like the record
+    # itself — not persisted to the vote_outreach row.
+    delivery: Optional[Dict[str, Any]] = None
 
     @property
     def is_expired(self) -> bool:

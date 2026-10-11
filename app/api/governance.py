@@ -120,10 +120,34 @@ async def send_check_in(
             moderator_id=moderator_id
         )
 
+        delivery = outreach.delivery or {
+            "status": "unavailable",
+            "delivered_to": [],
+            "bundle_ids": {},
+            "reason": "no delivery status reported",
+        }
+        status = delivery.get("status")
+        if status == "queued":
+            message = (
+                f"Gentle check-in queued to {len(outreach.sent_to)} "
+                "silent voters (DTN outbox)"
+            )
+        elif status == "partial":
+            message = (
+                "Gentle check-in queued to some silent voters: "
+                f"{delivery.get('reason')}"
+            )
+        else:
+            message = (
+                "Gentle check-in could not be delivered: "
+                f"{delivery.get('reason')}"
+            )
+
         return {
-            "success": True,
+            "success": status == "queued",
             "sent_to_count": len(outreach.sent_to),
-            "message": "Gentle check-in sent to silent voters",
+            "delivery": delivery,
+            "message": message,
             "purge_at": outreach.purge_at
         }
     except ValueError as e:

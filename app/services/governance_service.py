@@ -20,13 +20,21 @@ from app.models.governance import (
     VoteChoice,
     SilenceMetrics
 )
+from app.services.notification_service import (
+    NotificationDelivery,
+    build_notification_service
+)
 
 
 class GovernanceService:
     """Service for managing governance votes with silence awareness"""
 
-    def __init__(self, repo: GovernanceRepository):
+    def __init__(self, repo: GovernanceRepository, notifications=None):
         self.repo = repo
+        # Notification transport for vote check-ins (GAP-170). None means
+        # no transport is configured; delivery is then reported honestly
+        # as 'unavailable' — never claimed as sent.
+        self.notifications = notifications
 
     async def create_vote(
         self,
@@ -172,12 +180,27 @@ class GovernanceService:
         # Save ephemeral record
         await self.repo.create_outreach(outreach)
 
-        # TODO: Send actual notifications via notification system
-        # await self.notification_service.send_batch(
-        #     user_ids=outreach.sent_to,
-        #     message=outreach.message,
-        #     type="gentle_reminder"
-        # )
+        # Deliver the check-in to every silent voter. If a notification
+        # transport is wired in, one DTN bundle goes out per silent voter
+        # and the real per-recipient state is attached. If no transport is
+        # configured, delivery is reported as 'unavailable' — we never
+        # claim a check-in was sent when nothing was delivered.
+        if self.notifications is not None:
+            delivery = await self.notifications.send_batch(
+                user_ids=outreach.sent_to,
+                message=outreach.message,
+                type="gentle_reminder"
+            )
+        else:
+            delivery = NotificationDelivery(
+                status="unavailable",
+                delivered_to=[],
+                bundle_ids={},
+                reason="no notification transport configured"
+            )
+
+        # Attach honest delivery state (ephemeral, not persisted).
+        outreach.delivery = delivery.model_dump() if hasattr(delivery, "model_dump") else dict(delivery)
 
         return outreach
 
@@ -245,10 +268,18 @@ class GovernanceService:
 def build_governance_service(db_path: Optional[str] = None) -> GovernanceService:
     """Build a governance service on the app database (DB_PATH env var, else
     the app's standard data file) — the one the cells API writes
-    cell_memberships into, so eligible voters are real cell members."""
+    cell_memberships into, so eligible voters are real cell members.
+
+    The check-in notification transport is wired to real DTN bundle
+    delivery (BundleService). If the transport cannot be constructed, the
+    service still works and reports check-in delivery as 'unavailable'.
+    """
     if db_path is None:
         db_path = os.environ.get("DB_PATH") or str(DB_PATH)
-    return GovernanceService(GovernanceRepository(db_path))
+    return GovernanceService(
+        GovernanceRepository(db_path),
+        notifications=build_notification_service()
+    )
 
 
 def get_governance_service() -> GovernanceService:
