@@ -31,8 +31,37 @@ async function getCsrfToken(): Promise<string> {
   return token;
 }
 
+/**
+ * Ids from the URL bar end up in request paths. A dot segment or an encoded
+ * slash/dot there would let a crafted link steer a signed-in request to a
+ * different endpoint, so such requests are refused before any credentials
+ * are attached.
+ */
+export function assertSafePath(url: string): void {
+  const raw = url.split(/[?#]/)[0];
+  // Let the URL parser itself decide what the path becomes, so there is no
+  // gap between what we check and what is sent: it strips tabs/newlines,
+  // resolves dot segments and rewrites backslashes. Any change means the
+  // path was not what it looked like. Encoded dots/slashes are refused too,
+  // because servers and proxies may decode them later.
+  // Compare the path text exactly as written against what the parser makes
+  // of the same string (never parser output against parser output).
+  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  const writtenPath = absolute ? raw.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '') || '/' : raw;
+  const resolved = absolute ? new URL(raw).pathname : new URL(raw, 'http://local.invalid/').pathname;
+  const plain = writtenPath;
+  if (
+    /[\u0000-\u0020\u007f\\]/.test(raw) ||
+    /%(2e|2f|5c|00|09|0a|0d)/i.test(raw) ||
+    resolved !== plain
+  ) {
+    throw new Error(`Refusing request with an unsafe path: ${JSON.stringify(raw)}`);
+  }
+}
+
 // Add auth token and CSRF token to requests
 async function attachAuth(config: InternalAxiosRequestConfig) {
+  assertSafePath(config.url || '');
   const authToken = localStorage.getItem(AUTH_TOKEN_KEY);
   if (authToken) {
     config.headers.Authorization = `Bearer ${authToken}`;
@@ -60,6 +89,7 @@ async function attachAuth(config: InternalAxiosRequestConfig) {
  * callers on all non-public routes.
  */
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  assertSafePath(typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url);
   const headers = new Headers(init.headers);
   const authToken = localStorage.getItem(AUTH_TOKEN_KEY);
   if (authToken && !headers.has('Authorization')) {
