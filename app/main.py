@@ -77,6 +77,8 @@ from .services.node_config_service import get_node_config_service
 from .middleware import CSRFMiddleware, PrometheusMetricsMiddleware, metrics_endpoint, init_metrics
 from .middleware.correlation_id import CorrelationIdMiddleware
 import sys
+from app import logging_privacy
+logging_privacy.install()
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from mesh_naming.mesh_dns import get_mesh_naming
 
