@@ -21,7 +21,7 @@ export function MessageThreadPage() {
   const { data: messages, isLoading, error } = useThreadMessages(threadId!);
   const sendMutation = useSendMessage();
 
-  const currentUserId = user?.id || 'demo-user';
+  const currentUserId = user?.id;
 
   // Scroll to bottom on new messages
   useEffect(() => {

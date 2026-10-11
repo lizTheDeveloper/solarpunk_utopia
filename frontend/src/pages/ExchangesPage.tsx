@@ -16,7 +16,7 @@ export function ExchangesPage() {
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const completeExchange = useCompleteExchange();
 
-  const currentUserId = user?.id || 'demo-user';
+  const currentUserId = user?.id;
 
   const handleComplete = async (exchangeId: string, agentId: string) => {
     try {

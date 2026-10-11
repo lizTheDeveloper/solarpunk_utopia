@@ -16,7 +16,7 @@ export function MessagesPage() {
 
   const { data: threads, isLoading, error } = useThreads();
 
-  const currentUserId = user?.id || 'demo-user';
+  const currentUserId = user?.id;
 
   // Filter threads
   const filteredThreads = threads?.filter((thread) => {

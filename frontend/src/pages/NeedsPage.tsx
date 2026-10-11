@@ -24,7 +24,7 @@ export function NeedsPage() {
   const [selectedLocation, setSelectedLocation] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'all' | 'mine'>('all');
 
-  const currentUserId = user?.id || 'demo-user';
+  const currentUserId = user?.id;
 
   const handleEdit = (need: Intent) => {
     navigate(`/needs/${need.id}/edit`);

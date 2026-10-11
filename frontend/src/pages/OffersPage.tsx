@@ -25,7 +25,7 @@ export function OffersPage() {
   const [sortBy, setSortBy] = useState<'newest' | 'expiring' | 'nearest'>('newest');
   const [viewMode, setViewMode] = useState<'all' | 'mine'>('all');
 
-  const currentUserId = user?.id || 'demo-user';
+  const currentUserId = user?.id;
 
   // Utility to calculate urgency score (higher = more urgent)
   const calculateUrgencyScore = (availableUntil?: string): number => {
