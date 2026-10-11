@@ -8,6 +8,7 @@ PATCH /vf/listings/{id} - Update listing
 """
 
 from fastapi import APIRouter, HTTPException, Query, Depends
+import sqlite3
 from typing import Optional, List
 from datetime import datetime
 import uuid
@@ -23,6 +24,34 @@ from ...auth.middleware import require_auth, require_steward
 from ...auth.models import User
 
 router = APIRouter(prefix="/vf/listings", tags=["listings"])
+
+
+def _attach_display_name(listing: Listing, conn: sqlite3.Connection) -> dict:
+    """
+    Serialize a listing with the poster's display name resolved.
+
+    Cards must show a person's name, never a raw agent id. Anonymous
+    listings never resolve a name (and never expose an agent id).
+    """
+    payload = listing.to_dict()
+    if listing.anonymous or not listing.agent_id:
+        payload["agent_name"] = None
+        return payload
+
+    row = conn.execute(
+        "SELECT name FROM users WHERE id = ?", (listing.agent_id,)
+    ).fetchone()
+    if row is None:
+        row = conn.execute(
+            "SELECT name FROM agents WHERE id = ?", (listing.agent_id,)
+        ).fetchone()
+
+    payload["agent_name"] = row["name"] if row is not None else None
+    return payload
+
+
+def _with_display_names(listings: List[Listing], conn: sqlite3.Connection) -> List[dict]:
+    return [_attach_display_name(l, conn) for l in listings]
 
 
 @router.post("", response_model=dict)
@@ -52,6 +81,11 @@ async def create_listing(listing_data: ListingCreate):
         # Create Listing object
         listing = Listing.from_dict(data)
 
+        # Privacy: "anonymous" must mean no attribution at all.
+        # Drop the agent id so nothing links the poster to the gift.
+        if listing.anonymous:
+            listing.agent_id = None
+
         # Sign the listing
         # For anonymous gifts (GAP-61), sign with "anonymous" identifier
         # For attributed listings, sign with the agent_id
@@ -69,10 +103,9 @@ async def create_listing(listing_data: ListingCreate):
         publisher = VFBundlePublisher()
         bundle = publisher.publish_vf_object(created_listing, "Listing")
 
+        response = _attach_display_name(created_listing, db.conn)
         db.close()
-
-        # Return the listing object directly for compatibility with tests
-        return created_listing.to_dict()
+        return response
 
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -83,6 +116,7 @@ async def browse_listings(
     listing_type: Optional[str] = Query(None, description="Filter by type: offer or need"),
     category: Optional[str] = Query(None, description="Filter by resource category"),
     location_id: Optional[str] = Query(None, description="Filter by location"),
+    community_id: Optional[str] = Query(None, description="Filter by community (community-less listings always included)"),
     status: str = Query("active", description="Filter by status"),
     limit: int = Query(100, description="Maximum results")
 ):
@@ -93,6 +127,8 @@ async def browse_listings(
     - listing_type: "offer" or "need"
     - category: Resource category
     - location_id: Location ID
+    - community_id: Community to browse; community-less listings are
+      network-wide and always included
     - status: Listing status
     - limit: Maximum results
     """
@@ -110,27 +146,30 @@ async def browse_listings(
                 category=category_enum,
                 location_id=location_id,
                 status=status,
-                limit=limit
+                limit=limit,
+                community_id=community_id
             )
         elif listing_type == "need":
             listings = listing_repo.find_needs(
                 category=category_enum,
                 location_id=location_id,
                 status=status,
-                limit=limit
+                limit=limit,
+                community_id=community_id
             )
         else:
             # Get both
-            offers = listing_repo.find_offers(category=category_enum, location_id=location_id, status=status, limit=limit//2)
-            needs = listing_repo.find_needs(category=category_enum, location_id=location_id, status=status, limit=limit//2)
+            offers = listing_repo.find_offers(category=category_enum, location_id=location_id, status=status, limit=limit//2, community_id=community_id)
+            needs = listing_repo.find_needs(category=category_enum, location_id=location_id, status=status, limit=limit//2, community_id=community_id)
             listings = offers + needs
 
-        db.close()
-
-        return {
-            "listings": [l.to_dict() for l in listings],
+        response = {
+            "listings": _with_display_names(listings, db.conn),
             "count": len(listings)
         }
+
+        db.close()
+        return response
 
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -170,13 +209,14 @@ async def browse_community_shelf(
             limit=limit
         )
 
-        db.close()
-
-        return {
-            "gifts": [g.to_dict() for g in gifts],
+        response = {
+            "gifts": _with_display_names(gifts, db.conn),
             "count": len(gifts),
             "message": "These gifts are offered anonymously - take what you need, give what you can."
         }
+
+        db.close()
+        return response
 
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -190,12 +230,13 @@ async def get_listing(listing_id: str):
         db.connect()
         listing_repo = ListingRepository(db.conn)
         listing = listing_repo.find_by_id(listing_id)
-        db.close()
-
         if not listing:
+            db.close()
             raise HTTPException(status_code=404, detail="Listing not found")
 
-        return listing.to_dict()
+        response = _attach_display_name(listing, db.conn)
+        db.close()
+        return response
 
     except HTTPException:
         raise
@@ -276,10 +317,9 @@ async def update_listing(
         publisher = VFBundlePublisher()
         bundle = publisher.publish_vf_object(updated_listing, "Listing")
 
+        response = _attach_display_name(updated_listing, db.conn)
         db.close()
-
-        # Return the listing object directly for compatibility with tests
-        return updated_listing.to_dict()
+        return response
 
     except HTTPException:
         raise

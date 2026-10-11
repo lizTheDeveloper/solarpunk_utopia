@@ -33,7 +33,7 @@ export function CompletionStep({ onFinish }: CompletionStepProps) {
           <li><strong>Browse Offers</strong> to see what people are sharing</li>
           <li><strong>Create an Offer</strong> to contribute to the community</li>
           <li><strong>Post a Need</strong> if you're looking for something</li>
-          <li><strong>Join a Cell</strong> to connect with your local area</li>
+          <li><strong>Join a group</strong> to connect with your local area</li>
           <li><strong>Send Messages</strong> to coordinate with other members</li>
         </ul>
       </div>

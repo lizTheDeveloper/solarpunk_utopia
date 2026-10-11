@@ -108,7 +108,7 @@ export function NewMessagePage() {
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-solarpunk-500 focus:border-solarpunk-500"
             />
             <p className="text-xs text-gray-500 mt-1">
-              Your message will be end-to-end encrypted and delivered over the DTN mesh
+              Your message will be end-to-end encrypted
             </p>
           </div>
 

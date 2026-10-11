@@ -25,6 +25,7 @@ from app.models.panic import (
     DecoyModeConfig,
     BurnNotice,
     BurnNoticeStatus,
+    SeedPhraseRecovery,
     WipeLog,
     WIPE_DATA_TYPES,
 )
@@ -450,6 +451,13 @@ class PanicService:
             ("DELETE FROM cell_members WHERE user_id = ?", (user_id,)),
         ])
 
+        # 9. Wipe the on-device encrypted seed phrase backup: after a duress
+        # wipe nothing that can be cracked offline into the person's root
+        # identity key may remain (they recover from their own copy).
+        _sweep("seed_phrase_backup", [
+            ("DELETE FROM seed_phrase_recoveries WHERE user_id = ?", (user_id,)),
+        ])
+
         conn.commit()
         conn.close()
 
@@ -533,6 +541,37 @@ class PanicService:
             "private_key": base64.b64encode(private_key_bytes).decode('utf-8')
         }
 
+    def backup_seed_phrase(
+        self, user_id: str, seed_phrase: str, password: str
+    ) -> SeedPhraseRecovery:
+        """Store an encrypted backup of the user's seed phrase on-device.
+
+        The phrase is validated as BIP39 (the same derivation recovery
+        performs, so a backed-up phrase is guaranteed recoverable),
+        encrypted with the user's password, and persisted as ciphertext
+        only. Nothing plaintext is stored or returned.
+
+        Raises:
+            ValueError: If the seed phrase is not valid BIP39.
+        """
+        from app.auth.password import password_problem
+        problem = password_problem(password)
+        if problem:
+            # This ciphertext protects the root identity key against offline
+            # cracking if the device is taken: same bar as an account password.
+            raise ValueError(problem)
+        derive_ed25519_from_seed_phrase(seed_phrase)
+        encrypted = self.encrypt_seed_phrase_service(seed_phrase, password)
+        return self.repo.save_seed_phrase_backup(user_id, encrypted)
+
+    def get_seed_phrase_backup(self, user_id: str) -> Optional[SeedPhraseRecovery]:
+        """Get the user's stored seed phrase backup (ciphertext), if any."""
+        return self.repo.get_seed_phrase_backup(user_id)
+
+    def has_seed_phrase_backup(self, user_id: str) -> bool:
+        """Whether the user has a stored seed phrase backup."""
+        return self.repo.get_seed_phrase_backup(user_id) is not None
+
     # ===== Status / Info Methods =====
 
     def get_panic_status(self, user_id: str) -> Dict:
@@ -569,5 +608,8 @@ class PanicService:
                     if n.status != BurnNoticeStatus.RESOLVED
                 ]
             },
-            "wipe_history": self.repo.get_wipe_logs_for_user(user_id)
+            "wipe_history": self.repo.get_wipe_logs_for_user(user_id),
+            "seed_phrase_backup": {
+                "has_backup": self.has_seed_phrase_backup(user_id)
+            }
         }

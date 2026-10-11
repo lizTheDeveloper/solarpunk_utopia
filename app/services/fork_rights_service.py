@@ -19,6 +19,14 @@ from app.models.fork_rights import (
 from app.repositories.fork_rights_repository import ForkRightsRepository
 
 
+class ConsentNotFoundError(Exception):
+    """A consent request id does not exist (or no longer does)."""
+
+
+class ConsentOwnershipError(Exception):
+    """The caller is not the person the consent request was addressed to."""
+
+
 class ForkRightsService:
     """Service for fork rights operations."""
 
@@ -240,13 +248,35 @@ class ForkRightsService:
     def respond_to_connection_consent(
         self,
         consent_id: str,
-        response: str
+        response: str,
+        user_id: str
     ):
         """Respond to a connection export consent request.
 
+        Only the person the request was addressed to (``connection_id``)
+        may answer it - a consent is about THEIR contact info, so anyone
+        else answering it is acting without authority.
+
         response: "allow" or "deny"
+
+        Raises:
+            ConsentNotFoundError: if the consent id does not exist.
+            ConsentOwnershipError: if the request is not addressed to user_id.
         """
-        self.repo.respond_to_consent(consent_id, response)
+        consent = self.repo.get_consent(consent_id)
+        if consent is None:
+            raise ConsentNotFoundError(f"Consent request {consent_id} not found")
+
+        if consent.connection_id != user_id:
+            raise ConsentOwnershipError(
+                f"User {user_id} is not who consent request {consent_id} "
+                f"was addressed to"
+            )
+
+        # Re-check atomically: the row must still exist and still be
+        # addressed to this user when it is actually written.
+        if not self.repo.respond_to_consent(consent_id, response, user_id):
+            raise ConsentNotFoundError(f"Consent request {consent_id} not found")
 
     def get_pending_consents(self, user_id: str) -> List[ConnectionExportConsent]:
         """Get pending consent requests for user."""

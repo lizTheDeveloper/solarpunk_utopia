@@ -33,8 +33,10 @@ import { NewMessagePage } from './pages/NewMessagePage'
 import { StewardDashboardPage } from './pages/StewardDashboardPage'
 import RapidResponsePage from './pages/RapidResponsePage'
 import { CommunitiesPage } from './pages/CommunitiesPage'
+import { CreateCommunityPage } from './pages/CreateCommunityPage'
 import { OnboardingPage } from './pages/OnboardingPage'
 import { CommunityShelfPage } from './pages/CommunityShelfPage'
+import { MorePage } from './pages/MorePage'
 import { ProfilePage } from './pages/ProfilePage'
 import { PowerDynamicsPage } from './pages/PowerDynamicsPage'
 import './App.css'
@@ -127,7 +129,9 @@ function App() {
                     <Route path="/steward/:cellId" element={<StewardDashboardPage />} />
                     <Route path="/rapid-response" element={<RapidResponsePage />} />
                     <Route path="/communities" element={<CommunitiesPage />} />
+                    <Route path="/communities/create" element={<CreateCommunityPage />} />
                     <Route path="/community-shelf" element={<CommunityShelfPage />} />
+                    <Route path="/more" element={<MorePage />} />
                     <Route path="/profile" element={<ProfilePage />} />
                     <Route path="/power-dynamics" element={<PowerDynamicsPage />} />
                   </Routes>

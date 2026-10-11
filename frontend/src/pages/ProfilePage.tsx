@@ -5,6 +5,8 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { LogOut } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { RestModeToggle } from '../components/RestModeToggle';
 import { UserStatusBadge } from '../components/UserStatusBadge';
@@ -13,10 +15,16 @@ import { PasswordSettings } from '../components/PasswordSettings';
 import { authFetch } from '../api/interceptors';
 
 export const ProfilePage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const [status, setStatus] = useState<'active' | 'resting' | 'sabbatical'>('active');
   const [statusNote, setStatusNote] = useState('');
   const [loading, setLoading] = useState(true);
+
+  const handleSignOut = () => {
+    logout();
+    navigate('/login', { replace: true });
+  };
 
   useEffect(() => {
     if (user) {
@@ -109,10 +117,6 @@ export const ProfilePage: React.FC = () => {
             <span className="text-sm font-medium text-gray-700">Name:</span>
             <span className="ml-2 text-gray-900">{user?.name || 'Anonymous'}</span>
           </div>
-          <div>
-            <span className="text-sm font-medium text-gray-700">User ID:</span>
-            <span className="ml-2 text-gray-600 font-mono text-sm">{user?.id}</span>
-          </div>
         </div>
       </div>
 
@@ -126,6 +130,22 @@ export const ProfilePage: React.FC = () => {
         statusNote={statusNote}
         onUpdate={handleStatusUpdate}
       />
+
+      {/* Sign out */}
+      <div className="bg-white border border-gray-200 rounded-lg p-6">
+        <h2 className="text-xl font-semibold text-gray-900 mb-2">Account</h2>
+        <p className="text-gray-600 text-sm mb-4">
+          Signing out ends this session on this device.
+        </p>
+        <button
+          type="button"
+          onClick={handleSignOut}
+          className="inline-flex items-center gap-2 bg-red-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-red-700 transition-colors focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
+        >
+          <LogOut className="w-4 h-4" aria-hidden="true" />
+          Sign out
+        </button>
+      </div>
     </div>
   );
 };

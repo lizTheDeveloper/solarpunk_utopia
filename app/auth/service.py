@@ -13,7 +13,9 @@ import json
 
 from .models import User, UserCreate, Session, LoginResponse
 from .pin import hash_pin, verify_stored_pin
-from .password import hash_password, verify_password, password_problem, normalize_name
+import sqlite3
+
+from .password import hash_password, verify_password, password_problem, normalize_name, name_key
 from app.database.db import get_db
 
 
@@ -55,18 +57,25 @@ class AuthService:
         db = await get_db()
         user_id = f"user:{uuid.uuid4()}"
         now = datetime.now(timezone.utc).isoformat()
-        # One statement, so two simultaneous registrations cannot both create
-        # the name; compared case-insensitively and trimmed (no look-alikes).
-        cursor = await db.execute(
-            """
-            INSERT INTO users (id, name, email, created_at, last_login, settings, password_hash)
-            SELECT ?, ?, ?, ?, ?, ?, ?
-            WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(name)) = lower(?))
-            """,
-            (user_id, name, user_data.email, now, now, '{}', hash_password(user_data.password), name)
-        )
-        await db.commit()
-        if cursor.rowcount != 1:
+        # Legacy accounts without a key (not yet backfilled, or ambiguous)
+        # still own their name: nobody may register it and pose as them.
+        key = name_key(name)
+        cursor = await db.execute("SELECT name FROM users WHERE name_key IS NULL")
+        if any(name_key(r[0]) == key for r in await cursor.fetchall()):
+            raise AuthService.NameTaken(name)
+
+        # Uniqueness is the database's job: the unique index on name_key makes
+        # simultaneous registrations of one name fail atomically.
+        try:
+            await db.execute(
+                """
+                INSERT INTO users (id, name, email, created_at, last_login, settings, password_hash, name_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (user_id, name, user_data.email, now, now, '{}', hash_password(user_data.password), name_key(name))
+            )
+            await db.commit()
+        except sqlite3.IntegrityError:
             raise AuthService.NameTaken(name)
 
         user = User(id=user_id, name=name, email=user_data.email,
@@ -90,13 +99,10 @@ class AuthService:
 
         cursor = await db.execute(
             "SELECT id, name, email, created_at, last_login, settings, password_hash, login_locked_until "
-            "FROM users WHERE lower(trim(name)) = lower(?)",
-            (normalize_name(name),)
+            "FROM users WHERE name_key = ?",
+            (name_key(name),)
         )
-        rows = await cursor.fetchall()
-        # Legacy data can hold two accounts with the same name (registration
-        # used to be check-then-insert). Never guess which one is meant.
-        row = rows[0] if len(rows) == 1 else None
+        row = await cursor.fetchone()  # unique index: at most one
         if not row or not row[6]:
             verify_password(None, password)  # same work as a real check (T4, T6)
             return None
@@ -200,6 +206,23 @@ class AuthService:
             if not await self._check_password_limited(user_id, current_password or ""):
                 raise PermissionError("Current password is incorrect")
         await db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new_password), user_id))
+        # A legacy account gets its name_key now, unless another account
+        # already owns that key (then the name stays ambiguous: no login).
+        cursor = await db.execute("SELECT name, name_key FROM users WHERE id = ?", (user_id,))
+        name, key = await cursor.fetchone()
+        if key is None:
+            # Claim the name only if NO other account maps to it — keyless
+            # legacy duplicates included. Otherwise setting a password first
+            # would let one holder of an ambiguous name (possibly an old
+            # impostor account) take it over.
+            wanted = name_key(name)
+            cursor = await db.execute("SELECT id, name, name_key FROM users WHERE id != ?", (user_id,))
+            clash = any((k or name_key(n)) == wanted for _, n, k in await cursor.fetchall())
+            if not clash:
+                try:
+                    await db.execute("UPDATE users SET name_key = ? WHERE id = ?", (wanted, user_id))
+                except sqlite3.IntegrityError:
+                    pass  # taken concurrently: stays NULL, cannot log in by name
         await db.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (user_id, keep_token))
         await db.commit()
 
@@ -445,3 +468,24 @@ def get_auth_service() -> AuthService:
     if _auth_service is None:
         _auth_service = AuthService()
     return _auth_service
+
+
+async def backfill_name_keys(db) -> None:
+    """Give legacy accounts a name_key (startup, after migrations).
+
+    A key shared by several legacy accounts is left NULL on all of them:
+    such names are ambiguous and must never resolve to one account.
+    """
+    cursor = await db.execute("SELECT id, name FROM users WHERE name_key IS NULL")
+    pending = await cursor.fetchall()
+    if not pending:
+        return
+    cursor = await db.execute("SELECT name_key FROM users WHERE name_key IS NOT NULL")
+    taken = {r[0] for r in await cursor.fetchall()}
+    by_key = {}
+    for uid, name in pending:
+        by_key.setdefault(name_key(name), []).append(uid)
+    for key, ids in by_key.items():
+        if len(ids) == 1 and key not in taken:
+            await db.execute("UPDATE users SET name_key = ? WHERE id = ?", (key, ids[0]))
+    await db.commit()

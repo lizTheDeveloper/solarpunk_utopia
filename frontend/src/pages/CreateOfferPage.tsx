@@ -16,6 +16,18 @@ export function CreateOfferPage() {
   const { currentCommunity } = useCommunity();
   const { user, isAuthenticated, loading } = useAuth();
 
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [unit, setUnit] = useState('kg');
+  const [location, setLocation] = useState('');
+  const [availableFrom, setAvailableFrom] = useState('');
+  const [availableUntil, setAvailableUntil] = useState('');
+  const [visibility, setVisibility] = useState<'my_cell' | 'my_community' | 'trusted_network' | 'anyone_local' | 'network_wide'>('trusted_network');
+  const [anonymous, setAnonymous] = useState(false);  // GAP-61: Emma Goldman
+  const [errors, setErrors] = useState<string[]>([]);
+  const [success, setSuccess] = useState(false);
+
   // Redirect to login if not authenticated (unless anonymous gift)
   useEffect(() => {
     if (!loading && !isAuthenticated) {
@@ -32,35 +44,8 @@ export function CreateOfferPage() {
     return null; // Redirect will handle this
   }
 
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string>('');
-  const [quantity, setQuantity] = useState('');
-  const [unit, setUnit] = useState('kg');
-  const [location, setLocation] = useState('');
-  const [availableFrom, setAvailableFrom] = useState('');
-  const [availableUntil, setAvailableUntil] = useState('');
-  const [visibility, setVisibility] = useState<'my_cell' | 'my_community' | 'trusted_network' | 'anyone_local' | 'network_wide'>('trusted_network');
-  const [anonymous, setAnonymous] = useState(false);  // GAP-61: Emma Goldman
-  const [errors, setErrors] = useState<string[]>([]);
-  const [success, setSuccess] = useState(false);
-
   // Optional community notice (not blocking)
   const showCommunityNotice = !currentCommunity;
-
-  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setPhoto(file);
-      // Create preview URL
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setPhotoPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,10 +74,6 @@ export function CreateOfferPage() {
     }
 
     try {
-      // TODO: Handle photo upload - for now we'll store the base64 in description
-      // In production, this should upload to storage service and store URL
-      const photoData = photoPreview ? `\n\n[Photo: ${photoPreview.slice(0, 100)}...]` : '';
-
       await createOffer.mutateAsync({
         listing_type: 'offer',
         agent_id: anonymous ? undefined : user.id, // No agent for anonymous gifts (GAP-61); user exists due to auth check
@@ -104,7 +85,7 @@ export function CreateOfferPage() {
         location_id: location || undefined,
         available_from: availableFrom || undefined,
         available_until: availableUntil || undefined,
-        description: description + photoData,
+        description,
         community_id: currentCommunity?.id,
         visibility,
       });
@@ -177,7 +158,7 @@ export function CreateOfferPage() {
               <div className="flex items-start gap-3">
                 <Gift className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
                 <div>
-                  <h3 className="font-semibold text-blue-900 mb-1">Posting as a Singleton</h3>
+                  <h3 className="font-semibold text-blue-900 mb-1">Posting on your own</h3>
                   <p className="text-sm text-blue-800 mb-2">
                     You're not in a community yet. Your offer will be visible to everyone on the network.
                   </p>
@@ -238,27 +219,6 @@ export function CreateOfferPage() {
                 placeholder="Tell us more about what you're offering... condition, how to use it, why you're giving it away..."
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-solarpunk-500 focus:border-solarpunk-500"
               />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Photo (optional)
-              </label>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handlePhotoChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-solarpunk-500 focus:border-solarpunk-500"
-              />
-              {photoPreview && (
-                <div className="mt-3">
-                  <img
-                    src={photoPreview}
-                    alt="Preview"
-                    className="max-w-xs rounded-lg border-2 border-solarpunk-300"
-                  />
-                </div>
-              )}
             </div>
 
           </div>
@@ -394,7 +354,7 @@ export function CreateOfferPage() {
                       </div>
                       <div className="text-xs text-gray-600 bg-white bg-opacity-50 p-2 rounded mt-2">
                         <p className="font-medium mb-1">Privacy & Safety:</p>
-                        <p>• Community stewards can see your identity for safety and moderation purposes</p>
+                        <p>• Community organizers can see who you are, for safety and moderation</p>
                         <p>• Anonymous gifts are always visible to your community</p>
                         <p>• Use for giving without recognition or when you want privacy for sensitive items</p>
                       </div>

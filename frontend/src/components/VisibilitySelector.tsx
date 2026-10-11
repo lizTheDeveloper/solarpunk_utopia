@@ -9,8 +9,8 @@ interface VisibilitySelectorProps {
 const visibilityOptions = [
   {
     value: 'my_cell',
-    label: 'My Cell Only',
-    description: 'Only your immediate affinity group (5-50 people)',
+    label: 'My Circle Only',
+    description: 'Only your closest group (5-50 people)',
   },
   {
     value: 'my_community',
@@ -19,18 +19,18 @@ const visibilityOptions = [
   },
   {
     value: 'trusted_network',
-    label: 'Trusted Network (Default)',
-    description: 'Anyone you trust (trust score >= 0.5)',
+    label: 'My Community and Neighbors (Default)',
+    description: 'Your community and the communities it connects with',
   },
   {
     value: 'anyone_local',
-    label: 'Anyone Local',
-    description: 'Anyone within your local radius',
+    label: 'Anyone Nearby',
+    description: 'Anyone in your local area',
   },
   {
     value: 'network_wide',
-    label: 'Network Wide',
-    description: 'Anyone with minimal trust (>= 0.1)',
+    label: 'Everyone on the Network',
+    description: 'Anyone in the network',
   },
 ];
 

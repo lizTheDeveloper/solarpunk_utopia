@@ -253,6 +253,9 @@ async def init_db() -> None:
     # Run migrations
     await _run_migrations(_db_connection)
 
+    from app.auth.service import backfill_name_keys
+    await backfill_name_keys(_db_connection)
+
     await _db_connection.commit()
 
 

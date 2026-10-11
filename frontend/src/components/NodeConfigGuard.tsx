@@ -1,8 +1,9 @@
 /**
- * NodeConfigGuard - Ensures node is configured before allowing access
+ * NodeConfigGuard - Ensures the node is configured before showing the app
  *
- * Checks if the node has been configured. If not, redirects to /node-config.
- * This runs before any other routes can be accessed.
+ * - The node reports configured:false  -> redirect to /node-config
+ * - Anything else (network blip, backend down) -> show the app with an
+ *   offline banner instead of dumping the person on a config screen.
  */
 
 import { useEffect, useState } from 'react';
@@ -11,49 +12,66 @@ import axios from 'axios';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
+type GuardState = 'checking' | 'ok' | 'needs-config' | 'offline';
+
 interface NodeConfigGuardProps {
   children: React.ReactNode;
 }
 
+function OfflineBanner() {
+  return (
+    <div
+      role="status"
+      className="w-full bg-amber-50 border-b border-amber-200 text-amber-900 text-center px-4 py-2 text-sm"
+    >
+      Can't reach your circle right now
+    </div>
+  );
+}
+
 export default function NodeConfigGuard({ children }: NodeConfigGuardProps) {
-  const [isChecking, setIsChecking] = useState(true);
-  const [isConfigured, setIsConfigured] = useState(false);
+  const [state, setState] = useState<GuardState>('checking');
   const navigate = useNavigate();
   const location = useLocation();
 
   useEffect(() => {
-    // Don't redirect if already on node-config page
+    // The config page itself must always be reachable
     if (location.pathname === '/node-config') {
-      setIsChecking(false);
-      setIsConfigured(true); // Allow access to config page itself
+      setState('ok');
       return;
     }
 
-    // Check if node is configured
+    let cancelled = false;
+
     const checkNodeConfig = async () => {
       try {
         const response = await axios.get(`${API_URL}/node/config/status`);
-        const { configured } = response.data;
 
-        setIsConfigured(configured);
+        if (cancelled) return;
 
-        if (!configured) {
-          // Node not configured - redirect to config page
+        if (response.data?.configured === false) {
+          // The node really is unconfigured - send them to setup
+          setState('needs-config');
           navigate('/node-config', { replace: true });
+        } else {
+          setState('ok');
         }
       } catch (error) {
-        console.error('Failed to check node configuration:', error);
-        // On error, assume not configured and redirect
-        navigate('/node-config', { replace: true });
-      } finally {
-        setIsChecking(false);
+        if (cancelled) return;
+        console.warn('Could not check node configuration, continuing offline:', error);
+        // Network error or backend down: keep the app usable and say so
+        setState('offline');
       }
     };
 
     checkNodeConfig();
+
+    return () => {
+      cancelled = true;
+    };
   }, [location.pathname, navigate]);
 
-  if (isChecking) {
+  if (state === 'checking') {
     return (
       <div
         style={{
@@ -64,13 +82,12 @@ export default function NodeConfigGuard({ children }: NodeConfigGuardProps) {
           fontSize: '1.2rem',
         }}
       >
-        Checking node configuration...
+        Connecting…
       </div>
     );
   }
 
-  if (!isConfigured && location.pathname !== '/node-config') {
-    // Still show loading while redirect happens
+  if (state === 'needs-config') {
     return (
       <div
         style={{
@@ -81,10 +98,15 @@ export default function NodeConfigGuard({ children }: NodeConfigGuardProps) {
           fontSize: '1.2rem',
         }}
       >
-        Redirecting to node configuration...
+        Setting up this device…
       </div>
     );
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {state === 'offline' && <OfflineBanner />}
+      {children}
+    </>
+  );
 }
