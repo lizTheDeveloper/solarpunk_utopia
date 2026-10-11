@@ -1,8 +1,13 @@
-"""Community fridge service.
+"""Community fridge (sharing spot) service.
 
 A fridge is a physical commons: someone leaves food, someone else takes it,
-nobody pays and nobody asks. This module keeps track of what is in the
-fridge, how fresh it is, and the care that keeps it running.
+nobody pays and nobody asks. The same shape fits other sharing spots, so a
+spot has a ``kind``: ``fridge``, ``pantry`` (a shelf or box, no cold) or
+``table`` (a pop-up free table, swap or potluck). Pop-ups may have
+``starts_at`` / ``ends_at``; after ``ends_at`` a spot reads as ``ended``.
+
+This module keeps track of what is there, how fresh the food is, and the
+care that keeps the spot running.
 
 What we refuse to record (see openspec/changes/feature-community-fridge):
 - who took food: marking an item gone stores nothing about the caller;
@@ -24,12 +29,16 @@ from typing import Deque, Dict, Iterable, List, Optional
 
 import aiosqlite
 
-CATEGORIES = ("produce", "bread", "dairy", "prepared", "packaged", "other")
+KINDS = ("fridge", "pantry", "table")
+FOOD_CATEGORIES = ("produce", "bread", "dairy", "prepared", "packaged", "other")
+# Things, clothes, books, tools: no good-until, never expire.
+GOODS = "goods"
+CATEGORIES = FOOD_CATEGORIES + (GOODS,)
 TAGS = ("vegetarian", "vegan", "halal", "kosher", "gluten_free", "contains_nuts", "contains_dairy")
 STATUSES = ("open", "paused", "closed")
 CHECK_KINDS = ("clean", "temp", "cleared_old", "problem")
 
-# category -> (default days, maximum days), counted from when the item is added
+# food category -> (default days, maximum days), counted from when the item is added
 FRESHNESS = {
     "produce": (4, 14),
     "bread": (3, 7),
@@ -126,8 +135,13 @@ def _take_rate_budget(key: str, count: int) -> None:
 
 # --- freshness ---------------------------------------------------------------
 
-def resolve_good_until(category: str, given: Optional[date], now: datetime) -> date:
-    """Default by category; a donor's date is clamped to the maximum and may not be in the past."""
+def resolve_good_until(category: str, given: Optional[date], now: datetime) -> Optional[date]:
+    """Default by category; a donor's date is clamped to the maximum and may not be in the past.
+
+    Goods have no good-until (None) and never expire.
+    """
+    if category == GOODS:
+        return None
     default_days, max_days = FRESHNESS[category]
     today = now.astimezone(timezone.utc).date()
     if given is None:
@@ -137,7 +151,9 @@ def resolve_good_until(category: str, given: Optional[date], now: datetime) -> d
     return min(given, today + timedelta(days=max_days))
 
 
-def _is_expired(good_until: str, now: datetime) -> bool:
+def _is_expired(good_until: Optional[str], now: datetime) -> bool:
+    if good_until is None:
+        return False
     return date.fromisoformat(good_until) < now.astimezone(timezone.utc).date()
 
 
@@ -198,13 +214,17 @@ async def _summary(db: aiosqlite.Connection, fridge, now: datetime) -> dict:
     rows = await _in_items(db, fridge["id"])
     fresh = [r for r in rows if not _is_expired(r["good_until"], now)]
     last_update = await _last_update(db, fridge)
-    last_temp = await _last_check(db, fridge["id"], "temp")
+    is_fridge = fridge["kind"] == "fridge"
+    last_temp = await _last_check(db, fridge["id"], "temp") if is_fridge else None
     return {
         "id": fridge["id"],
         "name": fridge["name"],
+        "kind": fridge["kind"],
         "place": fridge["place"],
         "hours": fridge["hours"],
-        "status": fridge["status"],
+        "starts_at": fridge["starts_at"],
+        "ends_at": fridge["ends_at"],
+        "status": "ended" if has_ended(fridge, now) else fridge["status"],
         "in_count": len(fresh),
         "last_update": last_update,
         "stale": now - _parse(last_update) > STALE_AFTER,
@@ -219,10 +239,18 @@ def _strip(summary: dict) -> dict:
     return {k: v for k, v in summary.items() if not k.startswith("_")}
 
 
-async def list_fridges(db: aiosqlite.Connection) -> List[dict]:
+def has_ended(fridge, now: datetime) -> bool:
+    return bool(fridge["ends_at"]) and now >= _parse(fridge["ends_at"])
+
+
+async def list_fridges(db: aiosqlite.Connection, include_ended: bool = False) -> List[dict]:
     now = utcnow()
     cur = await db.execute("SELECT * FROM fridges ORDER BY name COLLATE NOCASE, created_at")
-    return [_strip(await _summary(db, f, now)) for f in await cur.fetchall()]
+    return [
+        _strip(await _summary(db, f, now))
+        for f in await cur.fetchall()
+        if include_ended or not has_ended(f, now)
+    ]
 
 
 async def get_fridge(db: aiosqlite.Connection, fridge_id: str) -> dict:
@@ -299,17 +327,39 @@ async def recent_checks(db: aiosqlite.Connection, fridge_id: str, limit: int = 5
 
 # --- writes ------------------------------------------------------------------
 
+def _check_window(starts_at: Optional[datetime], ends_at: Optional[datetime], now: datetime) -> None:
+    if ends_at is not None and ends_at <= now:
+        raise Invalid("The end time has already passed")
+    if starts_at is not None and ends_at is not None and ends_at <= starts_at:
+        raise Invalid("The end time has to be after the start time")
+
+
+def _opt_iso(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    return _iso(dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+
+
 async def create_fridge(db: aiosqlite.Connection, user_id: str, *, name: str, place: str,
-                        hours: Optional[str], accepts: Optional[List[str]],
-                        refuses: Optional[List[str]]) -> dict:
-    now = _iso(utcnow())
+                        kind: str = "fridge", hours: Optional[str] = None,
+                        accepts: Optional[List[str]] = None, refuses: Optional[List[str]] = None,
+                        starts_at: Optional[datetime] = None,
+                        ends_at: Optional[datetime] = None) -> dict:
+    now_dt = utcnow()
+    _check_window(starts_at, ends_at, now_dt)
+    now = _iso(now_dt)
+    # Fridges and pantries start with the default house rules; tables start empty.
+    with_defaults = kind in ("fridge", "pantry")
+    if accepts is None:
+        accepts = DEFAULT_ACCEPTS if with_defaults else []
+    if refuses is None:
+        refuses = DEFAULT_REFUSES if with_defaults else []
     fridge_id = str(uuid.uuid4())
     await db.execute(
-        "INSERT INTO fridges (id, name, place, hours, accepts, refuses, status, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'open', ?)",
-        (fridge_id, name, place, hours,
-         json.dumps(DEFAULT_ACCEPTS if accepts is None else accepts),
-         json.dumps(DEFAULT_REFUSES if refuses is None else refuses), now),
+        "INSERT INTO fridges (id, name, kind, place, hours, starts_at, ends_at, accepts, refuses, status, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+        (fridge_id, name, kind, place, hours, _opt_iso(starts_at), _opt_iso(ends_at),
+         json.dumps(accepts), json.dumps(refuses), now),
     )
     await db.execute(
         "INSERT INTO fridge_keepers (fridge_id, user_id, added_at) VALUES (?, ?, ?)",
@@ -321,10 +371,24 @@ async def create_fridge(db: aiosqlite.Connection, user_id: str, *, name: str, pl
 
 async def update_fridge(db: aiosqlite.Connection, fridge_id: str, user_id: str, changes: dict) -> dict:
     await _require_keeper(db, fridge_id, user_id)
+    fridge = await _fridge_row(db, fridge_id)
     cols = {}
-    for key in ("name", "place", "hours", "status"):
+    for key in ("name", "kind", "place", "hours", "status"):
         if key in changes:
             cols[key] = changes[key]
+    if "starts_at" in changes or "ends_at" in changes:
+        starts = changes["starts_at"] if "starts_at" in changes else (
+            _parse(fridge["starts_at"]) if fridge["starts_at"] else None)
+        ends = changes["ends_at"] if "ends_at" in changes else (
+            _parse(fridge["ends_at"]) if fridge["ends_at"] else None)
+        if starts is not None and starts.tzinfo is None:
+            starts = starts.replace(tzinfo=timezone.utc)
+        if ends is not None and ends.tzinfo is None:
+            ends = ends.replace(tzinfo=timezone.utc)
+        if starts is not None and ends is not None and ends <= starts:
+            raise Invalid("The end time has to be after the start time")
+        cols["starts_at"] = _opt_iso(starts)
+        cols["ends_at"] = _opt_iso(ends)
     for key in ("accepts", "refuses"):
         if key in changes:
             cols[key] = json.dumps(changes[key])
@@ -340,9 +404,11 @@ async def add_items(db: aiosqlite.Connection, fridge_id: str, rate_key: str,
     """Add what someone dropped off. ``rate_key`` is used only by the in-memory limiter."""
     items = list(items)
     fridge = await _fridge_row(db, fridge_id)
-    if fridge["status"] != "open":
-        raise Conflict("This fridge isn't taking food right now")
     now = utcnow()
+    if has_ended(fridge, now):
+        raise Conflict("This has ended")
+    if fridge["status"] != "open":
+        raise Conflict("This spot isn't taking anything right now")
     resolved = [resolve_good_until(i["category"], i.get("good_until"), now) for i in items]
     _take_rate_budget(rate_key, len(items))
     added_at = _iso(now)
@@ -354,7 +420,8 @@ async def add_items(db: aiosqlite.Connection, fridge_id: str, rate_key: str,
             "INSERT INTO fridge_items (id, fridge_id, what, amount, category, tags, good_until, status, added_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, 'in', ?)",
             (item_id, fridge_id, item["what"], item.get("amount"), item["category"],
-             json.dumps(sorted(set(item.get("tags") or []))), good_until.isoformat(), added_at),
+             json.dumps(sorted(set(item.get("tags") or []))),
+             good_until.isoformat() if good_until else None, added_at),
         )
     await db.commit()
     placeholders = ",".join("?" * len(ids))
@@ -391,7 +458,9 @@ async def mark_cleared(db: aiosqlite.Connection, fridge_id: str, item_id: str) -
 
 async def log_check(db: aiosqlite.Connection, fridge_id: str, by_user_id: Optional[str], *,
                     kind: str, temp_c: Optional[float], note: Optional[str]) -> dict:
-    await _fridge_row(db, fridge_id)
+    fridge = await _fridge_row(db, fridge_id)
+    if kind == "temp" and fridge["kind"] != "fridge":
+        raise Invalid("Temperature checks are only for fridges")
     check_id = str(uuid.uuid4())
     at = _iso(utcnow())
     await db.execute(

@@ -9,7 +9,7 @@ Keepers: edit house rules and hours, pause the fridge, manage wants and keepers.
 
 Taking food never records who took it. Items have no author.
 """
-from datetime import date
+from datetime import date, datetime
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,7 +21,8 @@ from app.services import fridge_service as svc
 
 router = APIRouter(prefix="/api/fridges", tags=["fridges"])
 
-Category = Literal["produce", "bread", "dairy", "prepared", "packaged", "other"]
+Category = Literal["produce", "bread", "dairy", "prepared", "packaged", "other", "goods"]
+Kind = Literal["fridge", "pantry", "table"]
 Tag = Literal["vegetarian", "vegan", "halal", "kosher", "gluten_free", "contains_nuts", "contains_dairy"]
 RuleList = List[str]
 
@@ -39,8 +40,11 @@ def _clean_rules(v: Optional[RuleList]) -> Optional[RuleList]:
 
 class CreateFridge(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    kind: Kind = "fridge"
     place: str = Field(min_length=1, max_length=200)
     hours: Optional[str] = Field(default=None, max_length=120)
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
     accepts: Optional[RuleList] = None
     refuses: Optional[RuleList] = None
 
@@ -52,6 +56,9 @@ class CreateFridge(BaseModel):
 
 class UpdateFridge(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    kind: Optional[Kind] = None
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
     place: Optional[str] = Field(default=None, min_length=1, max_length=200)
     hours: Optional[str] = Field(default=None, max_length=120)
     accepts: Optional[RuleList] = None
@@ -107,8 +114,9 @@ async def _run(coro):
 # --- public ------------------------------------------------------------------
 
 @router.get("")
-async def list_fridges():
-    return await svc.list_fridges(await get_db())
+async def list_fridges(include_ended: bool = False):
+    """Sharing spots. Pop-ups that have ended are left out unless include_ended=1."""
+    return await svc.list_fridges(await get_db(), include_ended=include_ended)
 
 
 @router.get("/{fridge_id}")
@@ -120,10 +128,11 @@ async def get_fridge(fridge_id: str):
 
 @router.post("", status_code=201)
 async def create_fridge(body: CreateFridge, user_id: str = Depends(require_user_id)):
-    return await svc.create_fridge(
-        await get_db(), user_id, name=body.name.strip(), place=body.place.strip(),
+    return await _run(svc.create_fridge(
+        await get_db(), user_id, name=body.name.strip(), kind=body.kind, place=body.place.strip(),
         hours=body.hours.strip() if body.hours else None, accepts=body.accepts, refuses=body.refuses,
-    )
+        starts_at=body.starts_at, ends_at=body.ends_at,
+    ))
 
 
 @router.post("/{fridge_id}/items", status_code=201)
@@ -177,7 +186,7 @@ async def recent_checks(fridge_id: str, _: str = Depends(require_user_id)):
 @router.patch("/{fridge_id}")
 async def update_fridge(fridge_id: str, body: UpdateFridge, user_id: str = Depends(require_user_id)):
     changes = body.model_dump(exclude_unset=True)
-    for key in ("name", "place"):
+    for key in ("name", "place", "kind"):
         if key in changes and changes[key] is None:
             raise HTTPException(status_code=422, detail=f"{key} can't be empty")
         if changes.get(key):

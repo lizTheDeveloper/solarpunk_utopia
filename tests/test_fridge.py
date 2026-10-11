@@ -289,3 +289,63 @@ def test_11_only_the_two_reads_are_public():
     from tests.security.test_auth_wall import PUBLIC
     fridge_public = {(m, p) for m, p in PUBLIC if p.startswith("/api/fridges")}
     assert fridge_public == {("GET", "/api/fridges"), ("GET", "/api/fridges/{fridge_id}")}
+
+
+# Sharing spots: pantries and pop-up tables ------------------------------------
+
+def test_12_a_popup_that_has_ended_is_hidden_and_takes_nothing(client, clock):
+    h, _ = _person(client, "student12")
+    ends = (T0 + timedelta(hours=3)).isoformat()
+    r = client.post("/api/fridges", json={"name": "Clothes swap", "kind": "table", "place": "quad",
+                                          "starts_at": T0.isoformat(), "ends_at": ends}, headers=h)
+    assert r.status_code == 201, r.text
+    spot = r.json()
+    assert spot["kind"] == "table" and spot["status"] == "open"
+    assert spot["rules"] == {"accepts": [], "refuses": []}, "tables start with no rules"
+    fid = spot["id"]
+    assert _add(client, h, fid, {"what": "jumper", "category": "goods"}).status_code == 201
+
+    clock.tick(hours=4)
+    assert client.get(f"/api/fridges/{fid}").json()["status"] == "ended"
+    assert [f["id"] for f in client.get("/api/fridges").json()] == []
+    assert [f["id"] for f in client.get("/api/fridges?include_ended=1").json()] == [fid]
+    assert _add(client, h, fid, {"what": "scarf", "category": "goods"}).status_code == 409
+
+
+def test_13_popup_times_must_make_sense(client):
+    h, _ = _person(client, "student13")
+    base = {"name": "Potluck", "kind": "table", "place": "room 4"}
+    past = (T0 - timedelta(hours=1)).isoformat()
+    later = (T0 + timedelta(hours=2)).isoformat()
+    sooner = (T0 + timedelta(hours=1)).isoformat()
+    assert client.post("/api/fridges", json={**base, "ends_at": past}, headers=h).status_code == 422
+    assert client.post("/api/fridges", json={**base, "starts_at": later, "ends_at": sooner},
+                       headers=h).status_code == 422
+    assert client.post("/api/fridges", json={**base, "kind": "boat"}, headers=h).status_code == 422
+    r = client.post("/api/fridges", json={"name": "Quick", "kind": "pantry", "place": "hall"}, headers=h)
+    assert r.status_code == 201, "name, kind and place are enough"
+    assert r.json()["rules"]["accepts"], "pantries get the default rules"
+
+
+def test_14_goods_never_expire(client, clock):
+    h, _ = _person(client, "student14")
+    fid = _make_fridge(client, h, kind="pantry")
+    item = _add(client, h, fid, {"what": "textbooks", "category": "goods",
+                                 "good_until": (T0 + timedelta(days=1)).date().isoformat()}).json()["items"][0]
+    assert item["good_until"] is None
+    clock.tick(days=400)
+    body = client.get(f"/api/fridges/{fid}").json()
+    assert [i["id"] for i in body["items"]] == [item["id"]]
+    assert body["needs_clearing_count"] == 0
+    assert client.get(f"/api/fridges/{fid}/clearing", headers=h).json() == []
+
+
+def test_15_temperature_is_only_for_fridges(client):
+    h, _ = _person(client, "student15")
+    table = _make_fridge(client, h, kind="table")
+    r = client.post(f"/api/fridges/{table}/checks", json={"kind": "temp", "temp_c": 9}, headers=h)
+    assert r.status_code == 422
+    assert client.post(f"/api/fridges/{table}/checks", json={"kind": "clean"}, headers=h).status_code == 201
+    assert client.get(f"/api/fridges/{table}").json()["temp_warning"] is False
+    fridge = _make_fridge(client, h)
+    assert client.get(f"/api/fridges/{fridge}").json()["kind"] == "fridge", "kind defaults to fridge"
