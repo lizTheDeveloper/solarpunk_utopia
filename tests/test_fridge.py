@@ -349,3 +349,46 @@ def test_15_temperature_is_only_for_fridges(client):
     assert client.get(f"/api/fridges/{table}").json()["temp_warning"] is False
     fridge = _make_fridge(client, h)
     assert client.get(f"/api/fridges/{fridge}").json()["kind"] == "fridge", "kind defaults to fridge"
+
+
+# Safety-control audit ---------------------------------------------------------
+
+def test_16_safety_controls_hold(client, clock):
+    h, _ = _person(client, "auditor16")
+    # A pop-up time without a zone is read as UTC, never a server error.
+    naive_past = (T0 - timedelta(hours=1)).replace(tzinfo=None).isoformat()
+    naive_future = (T0 + timedelta(hours=1)).replace(tzinfo=None).isoformat()
+    base = {"name": "Swap", "kind": "table", "place": "quad"}
+    assert client.post("/api/fridges", json={**base, "ends_at": naive_past}, headers=h).status_code == 422
+    assert client.post("/api/fridges", json={**base, "ends_at": naive_future}, headers=h).status_code == 201
+
+    # A warm fridge stays warm: not by a clean, not by a nonsense reading, not by renaming its kind.
+    fid = _make_fridge(client, h)
+    client.post(f"/api/fridges/{fid}/checks", json={"kind": "temp", "temp_c": 9}, headers=h)
+    nan = client.post(f"/api/fridges/{fid}/checks", content='{"kind": "temp", "temp_c": NaN}',
+                      headers={**h, "Content-Type": "application/json"})
+    assert nan.status_code == 422
+    assert client.patch(f"/api/fridges/{fid}", json={"kind": "pantry"}, headers=h).status_code == 422
+    body = client.get(f"/api/fridges/{fid}").json()
+    assert body["kind"] == "fridge" and body["temp_warning"] is True
+
+    # One bad date in a batch rejects the whole batch and stores nothing.
+    yesterday = (T0 - timedelta(days=1)).date().isoformat()
+    r = _add(client, h, fid, {"what": "ok", "category": "bread"},
+             {"what": "old", "category": "dairy", "good_until": yesterday})
+    assert r.status_code == 422
+    assert client.get(f"/api/fridges/{fid}").json()["items"] == []
+
+    # Every item in a batch counts toward the hourly limit, and a refused batch costs nothing.
+    batch = [{"what": f"tin {i}", "category": "packaged"} for i in range(20)]
+    for _ in range(2):
+        assert _add(client, h, fid, *batch).status_code == 201
+    assert _add(client, h, fid, *batch[:19]).status_code == 201
+    assert _add(client, h, fid, *batch[:2]).status_code == 429
+    assert _add(client, h, fid, batch[0]).status_code == 201
+
+    # Keeper-only writes stay keeper-only.
+    other, other_id = _person(client, "other16")
+    assert client.post(f"/api/fridges/{fid}/keepers", json={"user_id": other_id}, headers=other).status_code == 403
+    want = client.post(f"/api/fridges/{fid}/wants", json={"what": "rice"}, headers=h).json()
+    assert client.post(f"/api/fridges/{fid}/wants/{want['id']}/done", headers=other).status_code == 403

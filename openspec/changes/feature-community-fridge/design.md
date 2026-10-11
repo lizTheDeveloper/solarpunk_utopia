@@ -69,7 +69,7 @@ Signed-in (`require_auth`):
 - `GET /api/fridges/{id}/keeper`: `{"is_keeper": bool}` for the caller, so the page knows whether to show keeper tools (the public view names no one, so it cannot say).
 
 Keeper only (403 otherwise):
-- `PATCH /api/fridges/{id}`: name, kind, place, hours, starts_at, ends_at, accepts, refuses, status.
+- `PATCH /api/fridges/{id}`: name, place, hours, starts_at, ends_at, accepts, refuses, status. Kind is fixed at creation (changing a warm fridge into a pantry would hide its temperature warning); unknown fields return 422.
 - `POST /api/fridges/{id}/wants`, `POST /api/fridges/{id}/wants/{want_id}/done`.
 - `POST /api/fridges/{id}/keepers` with `{"user_id"}`.
 

@@ -1,4 +1,4 @@
--- Migration 022: Community fridges and other sharing spots
+-- Migration 023: Community fridges and other sharing spots
 --
 -- A sharing spot is a place: a fridge on the street, a pantry shelf or box
 -- (no cold), or a pop-up free table / swap / potluck. Anyone can see what's

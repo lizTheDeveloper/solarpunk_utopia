@@ -334,10 +334,14 @@ def _check_window(starts_at: Optional[datetime], ends_at: Optional[datetime], no
         raise Invalid("The end time has to be after the start time")
 
 
-def _opt_iso(dt: Optional[datetime]) -> Optional[str]:
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:
         return None
-    return _iso(dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+    return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _opt_iso(dt: Optional[datetime]) -> Optional[str]:
+    return None if dt is None else _iso(_as_utc(dt))
 
 
 async def create_fridge(db: aiosqlite.Connection, user_id: str, *, name: str, place: str,
@@ -346,6 +350,9 @@ async def create_fridge(db: aiosqlite.Connection, user_id: str, *, name: str, pl
                         starts_at: Optional[datetime] = None,
                         ends_at: Optional[datetime] = None) -> dict:
     now_dt = utcnow()
+    # A time without a zone is taken as UTC; comparing it raw would crash.
+    starts_at = _as_utc(starts_at)
+    ends_at = _as_utc(ends_at)
     _check_window(starts_at, ends_at, now_dt)
     now = _iso(now_dt)
     # Fridges and pantries start with the default house rules; tables start empty.
@@ -373,7 +380,7 @@ async def update_fridge(db: aiosqlite.Connection, fridge_id: str, user_id: str, 
     await _require_keeper(db, fridge_id, user_id)
     fridge = await _fridge_row(db, fridge_id)
     cols = {}
-    for key in ("name", "kind", "place", "hours", "status"):
+    for key in ("name", "place", "hours", "status"):
         if key in changes:
             cols[key] = changes[key]
     if "starts_at" in changes or "ends_at" in changes:
@@ -381,10 +388,7 @@ async def update_fridge(db: aiosqlite.Connection, fridge_id: str, user_id: str, 
             _parse(fridge["starts_at"]) if fridge["starts_at"] else None)
         ends = changes["ends_at"] if "ends_at" in changes else (
             _parse(fridge["ends_at"]) if fridge["ends_at"] else None)
-        if starts is not None and starts.tzinfo is None:
-            starts = starts.replace(tzinfo=timezone.utc)
-        if ends is not None and ends.tzinfo is None:
-            ends = ends.replace(tzinfo=timezone.utc)
+        starts, ends = _as_utc(starts), _as_utc(ends)
         if starts is not None and ends is not None and ends <= starts:
             raise Invalid("The end time has to be after the start time")
         cols["starts_at"] = _opt_iso(starts)

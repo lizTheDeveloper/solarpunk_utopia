@@ -9,11 +9,12 @@ Keepers: edit house rules and hours, pause the fridge, manage wants and keepers.
 
 Taking food never records who took it. Items have no author.
 """
+import math
 from datetime import date, datetime
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.auth.middleware import require_user_id
 from app.database.db import get_db
@@ -55,8 +56,11 @@ class CreateFridge(BaseModel):
 
 
 class UpdateFridge(BaseModel):
+    # kind is fixed at creation: turning a warm fridge into a "pantry" would
+    # hide its temperature warning. Unknown fields are refused, not ignored.
+    model_config = ConfigDict(extra="forbid")
+
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
-    kind: Optional[Kind] = None
     starts_at: Optional[datetime] = None
     ends_at: Optional[datetime] = None
     place: Optional[str] = Field(default=None, min_length=1, max_length=200)
@@ -85,9 +89,18 @@ class AddItems(BaseModel):
 
 class NewCheck(BaseModel):
     kind: Literal["clean", "temp", "cleared_old", "problem"]
-    temp_c: Optional[float] = Field(default=None, ge=-30, le=30)
+    temp_c: Optional[float] = Field(default=None, ge=-30, le=30, allow_inf_nan=False)
     note: Optional[str] = Field(default=None, max_length=200)
     anonymous: bool = False
+
+    @field_validator("temp_c", mode="before")
+    @classmethod
+    def _finite(cls, v):
+        # NaN / Infinity would be refused anyway, but the 422 echoes the input
+        # and JSON can't carry NaN, so the error itself would become a 500.
+        if isinstance(v, float) and not math.isfinite(v):
+            return "not a number"
+        return v
 
     @model_validator(mode="after")
     def _temp_needs_a_reading(self):
@@ -186,7 +199,7 @@ async def recent_checks(fridge_id: str, _: str = Depends(require_user_id)):
 @router.patch("/{fridge_id}")
 async def update_fridge(fridge_id: str, body: UpdateFridge, user_id: str = Depends(require_user_id)):
     changes = body.model_dump(exclude_unset=True)
-    for key in ("name", "place", "kind"):
+    for key in ("name", "place"):
         if key in changes and changes[key] is None:
             raise HTTPException(status_code=422, detail=f"{key} can't be empty")
         if changes.get(key):
