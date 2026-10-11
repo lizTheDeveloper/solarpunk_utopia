@@ -38,9 +38,20 @@ async function getCsrfToken(): Promise<string> {
  * are attached.
  */
 export function assertSafePath(url: string): void {
-  const path = url.split(/[?#]/)[0];
-  if (/(^|\/)\.{1,2}(\/|$)/.test(path) || /%2e|%2f|%5c|\\/i.test(path)) {
-    throw new Error(`Refusing request with an unsafe path: ${path}`);
+  const raw = url.split(/[?#]/)[0];
+  // Let the URL parser itself decide what the path becomes, so there is no
+  // gap between what we check and what is sent: it strips tabs/newlines,
+  // resolves dot segments and rewrites backslashes. Any change means the
+  // path was not what it looked like. Encoded dots/slashes are refused too,
+  // because servers and proxies may decode them later.
+  const resolved = new URL(raw, 'http://local.invalid/').pathname;
+  const plain = /^https?:\/\//i.test(raw) ? new URL(raw).pathname : raw;
+  if (
+    /[\u0000-\u0020\u007f\\]/.test(raw) ||
+    /%(2e|2f|5c|00|09|0a|0d)/i.test(raw) ||
+    resolved !== plain
+  ) {
+    throw new Error(`Refusing request with an unsafe path: ${JSON.stringify(raw)}`);
   }
 }
 
