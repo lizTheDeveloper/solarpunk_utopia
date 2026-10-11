@@ -9,7 +9,6 @@ Acceptance (from triage):
      Authorization header returns 401 with detail 'Authentication required'
      (the middleware's message, not cells.py's 'Not authenticated').
 """
-from app.api import cells as cells_api
 from app.api import messages as messages_api
 from app.auth import middleware as auth_middleware
 
@@ -34,8 +33,8 @@ def test_messages_routes_use_standard_auth_middleware():
 
     for route in routes:
         calls = _transitive_dependency_calls(route.dependant)
-        assert cells_api.get_current_user not in calls, (
-            f"route {route.path} still depends on app.api.cells.get_current_user"
+        assert not any(call.__module__ == "app.api.cells" for call in calls), (
+            f"route {route.path} still depends on app.api.cells auth"
         )
         assert auth_middleware.require_auth in calls, (
             f"route {route.path} does not depend on app.auth.middleware.require_auth"
